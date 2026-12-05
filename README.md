@@ -21,7 +21,7 @@ A simple admin system for managing M-Pesa sub-agents: their store and agent numb
 ## Requirements
 
 - **Node.js 22.5 or newer** (it uses the SQLite built into Node). Running locally needs no `npm install`; the two packages (`pg`, `@vercel/blob`) are only used on Vercel.
-- The browser loads the map (Leaflet, CARTO/OpenStreetMap tiles) and place search (OpenStreetMap Nominatim) from the internet. Both are free; no API keys.
+- The browser loads the map (Leaflet, OpenStreetMap tiles) and place search (OpenStreetMap Nominatim) from the internet. Both are free; no API keys.
 
 ## Two ways to run it
 
@@ -130,7 +130,7 @@ Runs on SQLite by default. `TEST_PG=1 TEST_PG_ARGS="-h <host> -U <user> -d <db>"
 ## Notes
 
 - Place search uses OpenStreetMap's free Nominatim service, which asks for light use (about one search a second). That is fine for one or two users.
-- Map tiles come from CARTO's free basemap, with OpenStreetMap data, credited on the map.
+- Map tiles come from OpenStreetMap (free, no key; fine for light use by one or two people), credited on the map.
 - Files are stored on disk under random names and only served to signed-in users.
 
 ## Project layout

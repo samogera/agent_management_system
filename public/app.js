@@ -21,8 +21,8 @@ const fmtDate = s => {
 const STATUS_COLOR = { Active: '#1d1d1f', Suspended: '#d97706', Closed: '#a1a1a6' };
 const DOT_COLOR = { Active: '#34c759', Suspended: '#ff9f0a', Closed: '#aeaeb2' };
 const KENYA = [[-4.8, 33.8], [5.1, 42.0]];
-const TILE_URL = 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
-const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
+const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 const I = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -114,7 +114,7 @@ async function sendDocument({ agentId, docId, file, categoryId, newCategory, tit
 }
 
 const hasLeaflet = () => typeof window.L !== 'undefined' && typeof window.L.map === 'function';
-const tiles = () => L.tileLayer(TILE_URL, { attribution: TILE_ATTR, subdomains: 'abcd', maxZoom: 19 });
+const tiles = () => L.tileLayer(TILE_URL, { attribution: TILE_ATTR, maxZoom: 19, className: 'soft-tiles' });
 const pinIcon = (color = '#1d1d1f', size = 30) => L.divIcon({
   className: 'pin', iconSize: [size, size * 1.27], iconAnchor: [size / 2, size * 1.27], popupAnchor: [0, -size],
   html: `<svg width="${size}" height="${size * 1.27}" viewBox="0 0 30 38"><path d="M15 37C6 26 1 20 1 14a14 14 0 1 1 28 0c0 6-5 12-14 23z" fill="${color}" stroke="#fff" stroke-width="2.5"/><circle cx="15" cy="14" r="5" fill="#fff"/></svg>`,

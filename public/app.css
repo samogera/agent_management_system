@@ -192,6 +192,8 @@ table.list tr.clickable:hover td { background: #fafafc; }
 .map { position: absolute; inset: 0; }
 .map-fallback { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 20px; }
 .leaflet-container { font-family: inherit; background: #e9eaec; }
+/* calmer, cleaner look for the OpenStreetMap tiles */
+.soft-tiles { filter: saturate(0.45) brightness(1.04) contrast(0.95); }
 .pin { width: 30px; height: 38px; }
 .pin svg { display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.3)); }
 .cluster {

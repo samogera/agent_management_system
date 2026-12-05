@@ -24,7 +24,7 @@ const CSP = [
   "script-src 'self' https://unpkg.com",
   "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com",
-  "img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://unpkg.com",
+  "img-src 'self' data: blob: https://tile.openstreetmap.org https://unpkg.com",
   "connect-src 'self' https://nominatim.openstreetmap.org https://vercel.com https://*.vercel-storage.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
