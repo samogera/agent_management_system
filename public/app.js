@@ -735,7 +735,7 @@ function mountLocationPicker(root, initial = {}, p = 'loc') {
   }
   placeMarker();
 
-  async function reverse() {
+  async function reverse(keepNote = false) {
     try {
       const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${lat}&lon=${lng}`, { headers: { 'Accept-Language': 'en' } });
       const j = await r.json(); const ad = j.address || {};
@@ -744,12 +744,18 @@ function mountLocationPicker(root, initial = {}, p = 'loc') {
       if (area) el('Area').value = area;
       if (county) el('County').value = county;
       if (!el('Landmark').value && (ad.road || j.name)) el('Landmark').value = [j.name, ad.road].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(', ');
-      note('Pin set. Area and county filled in from the map; you can edit them.', 'ok');
-    } catch { note('Pin set. Fill in the area and county.', 'ok'); }
+      if (!keepNote) note('Pin set. Area and county filled in from the map; you can edit them.', 'ok');
+    } catch { if (!keepNote) note('Pin set. Fill in the area and county.', 'ok'); }
   }
-  function setPoint(la, ln, { reverse: rev = false, keepView = false, zoom = 17 } = {}) {
+  let circle = null;
+  function showAccuracy(radius) {
+    if (!map) return;
+    if (circle) circle.remove();
+    circle = radius ? L.circle([lat, lng], { radius, color: '#0a66d8', weight: 1, fillColor: '#0a66d8', fillOpacity: 0.1, interactive: false }).addTo(map) : null;
+  }
+  function setPoint(la, ln, { reverse: rev = false, keepView = false, zoom = 17, accuracy = 0 } = {}) {
     lat = Math.round(la * 1e6) / 1e6; lng = Math.round(ln * 1e6) / 1e6;
-    setCoordsInput(); placeMarker();
+    setCoordsInput(); placeMarker(); showAccuracy(accuracy);
     if (map && !keepView) map.setView([lat, lng], Math.max(map.getZoom(), zoom));
     if (rev) reverse();
   }
@@ -762,13 +768,42 @@ function mountLocationPicker(root, initial = {}, p = 'loc') {
     setPoint(+m[1], +m[2], { reverse: true });
   });
 
-  el('Gps').addEventListener('click', () => {
+  // GPS: keep listening for up to 20 seconds and keep the most precise reading,
+  // because the first fix (often from Wi-Fi or cell towers) can be hundreds of metres off.
+  const gpsBtn = el('Gps'); const gpsLabel = gpsBtn.innerHTML;
+  let watchId = null, stopTimer = null, best = null;
+  const stopGps = () => {
+    if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    watchId = null; clearTimeout(stopTimer); gpsBtn.disabled = false; gpsBtn.innerHTML = gpsLabel;
+  };
+  const finishGps = () => {
+    stopGps();
+    if (!best) return note('Could not get your location. Try again outside, or search instead.', 'err');
+    const acc = Math.round(best.coords.accuracy);
+    reverse(true);
+    note(acc <= 30
+      ? `Location found, accurate to about ${acc} m. Drag the pin if it is not exactly on the shop.`
+      : `Location found, but only accurate to about ${acc} m (this device is guessing from Wi-Fi or mobile towers). For the exact spot, press the button again on a phone at the shop with GPS on, or drag the pin.`,
+    acc <= 30 ? 'ok' : 'err');
+  };
+  gpsBtn.addEventListener('click', () => {
     if (!navigator.geolocation) return note('This device cannot share its location.', 'err');
-    note('Finding your location…');
-    navigator.geolocation.getCurrentPosition(
-      pos => { setPoint(pos.coords.latitude, pos.coords.longitude, { reverse: true, zoom: 18 }); note(`Location found (accurate to about ${Math.round(pos.coords.accuracy)} m). Drag the pin if needed.`, 'ok'); },
-      err => note(err.code === 1 ? 'Location permission was denied. Allow it in your browser, or search instead.' : 'Could not get your location. Try again outside, or search instead.', 'err'),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    if (!window.isSecureContext) return note('Location only works on a secure (https) address.', 'err');
+    stopGps(); best = null;
+    gpsBtn.disabled = true; gpsBtn.innerHTML = `${I.gps}Locating…`;
+    note('Finding your location… allow location access if your browser asks.');
+    watchId = navigator.geolocation.watchPosition(pos => {
+      if (!best || pos.coords.accuracy < best.coords.accuracy) {
+        best = pos;
+        setPoint(pos.coords.latitude, pos.coords.longitude, { zoom: 18, accuracy: pos.coords.accuracy });
+        note(`Getting a precise fix… now accurate to about ${Math.round(pos.coords.accuracy)} m`);
+      }
+      if (pos.coords.accuracy <= 12) finishGps();
+    }, err => {
+      stopGps();
+      note(err.code === 1 ? 'Location permission was denied. Allow location for this site in your browser settings, or search instead.' : 'Could not get your location. Try again outside, or search instead.', 'err');
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    stopTimer = setTimeout(finishGps, 20000);
   });
 
   const results = el('R'); let found = [];
@@ -796,7 +831,7 @@ function mountLocationPicker(root, initial = {}, p = 'loc') {
 
   return {
     value: () => ({ area: el('Area').value.trim(), county: el('County').value.trim(), landmark: el('Landmark').value.trim(), lat, lng }),
-    destroy: () => { document.removeEventListener('click', outside); map?.remove(); },
+    destroy: () => { stopGps(); document.removeEventListener('click', outside); map?.remove(); },
   };
 }
 
