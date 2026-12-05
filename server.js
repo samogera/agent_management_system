@@ -32,7 +32,7 @@ const CSP = [
 ].join('; ');
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'same-origin',
+  'Referrer-Policy': 'strict-origin-when-cross-origin', // OpenStreetMap tiles and search require a Referer
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy': CSP,
 };

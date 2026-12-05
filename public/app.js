@@ -114,7 +114,7 @@ async function sendDocument({ agentId, docId, file, categoryId, newCategory, tit
 }
 
 const hasLeaflet = () => typeof window.L !== 'undefined' && typeof window.L.map === 'function';
-const tiles = () => L.tileLayer(TILE_URL, { attribution: TILE_ATTR, maxZoom: 19, className: 'soft-tiles' });
+const tiles = () => L.tileLayer(TILE_URL, { attribution: TILE_ATTR, maxZoom: 19, className: 'soft-tiles', referrerPolicy: 'strict-origin-when-cross-origin' });
 const pinIcon = (color = '#1d1d1f', size = 30) => L.divIcon({
   className: 'pin', iconSize: [size, size * 1.27], iconAnchor: [size / 2, size * 1.27], popupAnchor: [0, -size],
   html: `<svg width="${size}" height="${size * 1.27}" viewBox="0 0 30 38"><path d="M15 37C6 26 1 20 1 14a14 14 0 1 1 28 0c0 6-5 12-14 23z" fill="${color}" stroke="#fff" stroke-width="2.5"/><circle cx="15" cy="14" r="5" fill="#fff"/></svg>`,
