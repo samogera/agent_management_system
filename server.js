@@ -1,15 +1,16 @@
 'use strict';
-// Sub-Agent Manager: a small, dependency-free web app for managing M-Pesa sub-agents.
-// Run with: node server.js   (Node.js 22.5 or newer)
+// Sub-Agent Manager: a small web app for managing M-Pesa sub-agents.
+//  - Locally / on a server:  node server.js          (SQLite + files on disk)
+//  - On Vercel:              api/index.js uses `handler` (Postgres + private Vercel Blob)
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { Readable } = require('node:stream');
+const crypto = require('node:crypto');
 
 const config = require('./lib/config');
-const { db, q, tx, AGENT_FIELDS, listDocuments, stats, search } = require('./lib/db');
+const repo = require('./lib/db');
 const auth = require('./lib/auth');
-const files = require('./lib/files');
+const { storage, checkContent, cleanName, isStoredName, extOf, UploadError, ALLOWED_MIMES } = require('./lib/files');
 
 const PUBLIC_DIR = path.join(config.ROOT, 'public');
 
@@ -18,38 +19,37 @@ class HttpError extends Error {
   constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
 }
 
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://unpkg.com",
+  "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://unpkg.com",
+  "connect-src 'self' https://nominatim.openstreetmap.org https://vercel.com https://*.vercel-storage.com",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ');
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
   'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': [
-    "default-src 'self'",
-    "script-src 'self' https://unpkg.com",
-    "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com",
-    "img-src 'self' data: blob: https://*.basemaps.cartocdn.com https://unpkg.com",
-    "connect-src 'self' https://nominatim.openstreetmap.org",
-    "frame-ancestors 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-  ].join('; '),
+  'Content-Security-Policy': CSP,
 };
 
 function send(res, status, body, headers = {}) {
-  const isBuf = Buffer.isBuffer(body);
-  const payload = isBuf || typeof body === 'string' ? body : JSON.stringify(body);
+  const isText = typeof body === 'string';
   res.writeHead(status, {
     ...SECURITY_HEADERS,
-    'Content-Type': isBuf || typeof body === 'string' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8',
+    'Content-Type': isText ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     ...headers,
   });
-  res.end(payload);
+  res.end(isText ? body : JSON.stringify(body));
 }
 
 async function readBody(req, limit) {
-  const chunks = [];
-  let size = 0;
+  const chunks = []; let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
     if (size > limit) throw new HttpError(413, 'The upload is too large. Files must be 5 MB or less.');
@@ -59,14 +59,14 @@ async function readBody(req, limit) {
 }
 
 async function readJson(req) {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body; // already parsed by host
   const buf = await readBody(req, 256 * 1024);
   if (!buf.length) return {};
   try { return JSON.parse(buf.toString('utf8')); } catch { throw new HttpError(400, 'Invalid JSON.'); }
 }
 
 async function readForm(req, limit) {
-  const declared = Number(req.headers['content-length'] || 0);
-  if (declared > limit) throw new HttpError(413, 'The upload is too large. Files must be 5 MB or less.');
+  if (Number(req.headers['content-length'] || 0) > limit) throw new HttpError(413, 'The upload is too large. Files must be 5 MB or less.');
   const body = await readBody(req, limit);
   const request = new Request('http://local/upload', { method: 'POST', headers: { 'content-type': req.headers['content-type'] || '' }, body });
   try { return await request.formData(); } catch { throw new HttpError(400, 'Could not read the uploaded form.'); }
@@ -77,25 +77,19 @@ const NUMBER_RE = /^[A-Za-z0-9-]{1,30}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STATUSES = ['Active', 'Suspended', 'Closed'];
 
-// Clean and check the editable sub-agent fields. `partial` allows missing fields (for edits).
 function cleanAgent(input, { partial = false } = {}) {
   const out = {};
-  for (const f of AGENT_FIELDS) {
+  for (const f of repo.AGENT_FIELDS) {
     if (!(f in input)) continue;
     if (f === 'lat' || f === 'lng') {
       const v = input[f];
       if (v === null || v === '' || v === undefined) { out[f] = null; continue; }
       const n = Number(v);
-      const max = f === 'lat' ? 90 : 180;
-      if (!Number.isFinite(n) || Math.abs(n) > max) throw new HttpError(400, 'Coordinates are not valid.', { field: 'coords' });
+      if (!Number.isFinite(n) || Math.abs(n) > (f === 'lat' ? 90 : 180)) throw new HttpError(400, 'Coordinates are not valid.', { field: 'coords' });
       out[f] = Math.round(n * 1e6) / 1e6;
-    } else {
-      out[f] = str(input[f], f === 'notes' ? 2000 : 200);
-    }
+    } else out[f] = str(input[f], f === 'notes' ? 2000 : 200);
   }
-  if (!partial || 'name' in out) {
-    if (!out.name) throw new HttpError(400, 'Shop name is required.', { field: 'name' });
-  }
+  if ((!partial || 'name' in out) && !out.name) throw new HttpError(400, 'Shop name is required.', { field: 'name' });
   if ('status' in out && !STATUSES.includes(out.status)) throw new HttpError(400, 'Status must be Active, Suspended or Closed.', { field: 'status' });
   if (out.email && !EMAIL_RE.test(out.email)) throw new HttpError(400, 'Email address is not valid.', { field: 'email' });
   if (('lat' in out) !== ('lng' in out) || (out.lat === null) !== (out.lng === null)) {
@@ -114,62 +108,44 @@ function cleanNumbers(input) {
   return { store, agent };
 }
 
-function numberConflicts(store, agent) {
-  const s = store ? q.agentByStore.get(store) : null;
-  const a = agent ? q.agentByAgentNo.get(agent) : null;
+async function numberConflicts(store, agent) {
+  const [s, a] = await Promise.all([store ? repo.agentByStore(store) : null, agent ? repo.agentByAgentNo(agent) : null]);
   return {
     store_number: s ? `Already used by ${s.name} (store ${s.store_number}).` : null,
     agent_number: a ? `Already used by ${a.name} (store ${a.store_number}).` : null,
   };
 }
 
-function createAgent(input) {
+async function createAgent(input) {
   const { store, agent } = cleanNumbers(input);
   const fields = cleanAgent({ status: 'Active', ...input });
-  const conflicts = numberConflicts(store, agent);
-  if (conflicts.store_number) throw new HttpError(409, conflicts.store_number, { field: 'store_number' });
-  if (conflicts.agent_number) throw new HttpError(409, conflicts.agent_number, { field: 'agent_number' });
-  const cols = ['store_number', 'agent_number', ...Object.keys(fields)];
-  const vals = [store, agent, ...Object.values(fields)];
-  const r = db.prepare(`INSERT INTO sub_agents (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...vals);
-  return q.agentById.get(r.lastInsertRowid);
+  const c = await numberConflicts(store, agent);
+  if (c.store_number) throw new HttpError(409, c.store_number, { field: 'store_number' });
+  if (c.agent_number) throw new HttpError(409, c.agent_number, { field: 'agent_number' });
+  return repo.insertAgent(store, agent, fields);
 }
 
-function getCategory(form) {
-  const newName = str(form.get('new_category'), 60);
-  if (newName) {
-    const existing = q.categoryByName.get(newName);
-    if (existing) return existing;
-    const r = q.insertCategory.run(newName);
-    return q.categoryById.get(r.lastInsertRowid);
-  }
-  const cat = q.categoryById.get(Number(form.get('category_id')));
-  if (!cat) throw new HttpError(400, 'Choose a category for this document.', { field: 'category' });
-  return cat;
+function categoryFrom(getter) {
+  const newName = str(getter('new_category'), 60);
+  if (newName) return { newName };
+  const id = Number(getter('category_id'));
+  if (!id) throw new HttpError(400, 'Choose a category for this document.', { field: 'category' });
+  return { id };
 }
 
-async function fileFromForm(form) {
-  const file = form.get('file');
-  if (!file || typeof file === 'string') throw new HttpError(400, 'Choose a file to upload.', { field: 'file' });
-  const buffer = Buffer.from(await file.arrayBuffer());
-  try {
-    const { ext, mime } = files.checkFile(file.name, buffer);
-    return { buffer, ext, mime, name: files.cleanName(file.name) };
-  } catch (e) {
-    if (e instanceof files.UploadError) throw new HttpError(400, e.message, { field: 'file' });
+async function documentDetail(id) {
+  const doc = await repo.documentById(id);
+  if (!doc) return null;
+  return { ...doc, versions: await repo.versionsForDoc(id) };
+}
+
+// Turn checks thrown while saving a file into friendly 400 errors.
+async function guardUpload(fn) {
+  try { return await fn(); } catch (e) {
+    if (e instanceof UploadError) throw new HttpError(400, e.message, { field: 'file' });
+    if (e.status) throw new HttpError(e.status, e.message, { field: e.field });
     throw e;
   }
-}
-
-// If saving the database record fails, remove the file we just wrote.
-function withCleanup(stored, fn) {
-  try { return fn(); } catch (e) { fs.rmSync(files.filePath(stored), { force: true }); throw e; }
-}
-
-function documentDetail(id) {
-  const doc = q.documentById.get(id);
-  if (!doc) return null;
-  return { ...doc, versions: q.versionsForDoc.all(id) };
 }
 
 // Minimal CSV parser (handles quotes, commas and new lines inside quotes).
@@ -203,139 +179,208 @@ const route = (method, pattern, handler, opts = {}) => {
   routes.push({ method, re, keys, handler, public: !!opts.public });
 };
 
+route('GET', '/api/config', async (req, res) => {
+  const users = await repo.countUsers();
+  send(res, 200, { uploadMode: storage.mode, setupNeeded: users === 0, setupEnabled: users === 0 && !!config.SETUP_CODE });
+}, { public: true });
+
+// First admin account, created from the browser with the one-time SETUP_CODE.
+route('POST', '/api/setup', async (req, res) => {
+  if ((await repo.countUsers()) > 0) throw new HttpError(403, 'Setup is already done. Please sign in.');
+  if (!config.SETUP_CODE) throw new HttpError(403, 'Setup is not enabled on this server.');
+  const { code, email, password, name } = await readJson(req);
+  const a = Buffer.from(String(code || '')); const b = Buffer.from(config.SETUP_CODE);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new HttpError(401, 'The setup code is not correct.', { field: 'code' });
+  if (!EMAIL_RE.test(str(email))) throw new HttpError(400, 'Enter a valid email.', { field: 'email' });
+  if (String(password || '').length < 10) throw new HttpError(400, 'Use a password of at least 10 characters.', { field: 'password' });
+  const u = await repo.insertUser(str(email), str(name, 100), auth.hashPassword(String(password)));
+  send(res, 201, { id: u.id, email: str(email), name: str(name, 100) }, { 'Set-Cookie': await auth.createSession(u.id) });
+}, { public: true });
+
 route('POST', '/api/login', async (req, res) => {
-  const ip = req.socket.remoteAddress || '';
+  const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket?.remoteAddress || '';
   if (!auth.loginAllowed(ip)) throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
   const { email, password } = await readJson(req);
-  const user = q.userByEmail.get(str(email, 200));
+  const user = await repo.userByEmail(str(email, 200));
   if (!user || !auth.verifyPassword(String(password || ''), user.password_hash)) {
     auth.noteLoginFailure(ip);
     throw new HttpError(401, 'Email or password is incorrect.');
   }
   auth.clearLoginFailures(ip);
-  send(res, 200, { id: user.id, email: user.email, name: user.name }, { 'Set-Cookie': auth.createSession(user.id) });
+  send(res, 200, { id: user.id, email: user.email, name: user.name }, { 'Set-Cookie': await auth.createSession(user.id) });
 }, { public: true });
 
 route('POST', '/api/logout', async (req, res) => {
-  send(res, 200, { ok: true }, { 'Set-Cookie': auth.destroySession(req) });
+  send(res, 200, { ok: true }, { 'Set-Cookie': await auth.destroySession(req) });
 }, { public: true });
 
 route('GET', '/api/me', async (req, res, { user }) => send(res, 200, { id: user.id, email: user.email, name: user.name }));
-
-route('GET', '/api/stats', async (req, res) => send(res, 200, stats()));
-
+route('GET', '/api/stats', async (req, res) => send(res, 200, await repo.stats()));
 route('GET', '/api/search', async (req, res, { url }) => {
   const term = str(url.searchParams.get('q'), 80);
-  send(res, 200, term ? search(term) : { agents: [], documents: [] });
+  send(res, 200, term ? await repo.search(term) : { agents: [], documents: [] });
 });
 
-route('GET', '/api/agents', async (req, res) => send(res, 200, q.allAgents.all()));
-
+route('GET', '/api/agents', async (req, res) => send(res, 200, await repo.allAgents()));
 route('GET', '/api/agents/check', async (req, res, { url }) => {
-  const store = str(url.searchParams.get('store'), 30);
-  const agent = str(url.searchParams.get('agent'), 30);
-  send(res, 200, numberConflicts(store, agent));
+  send(res, 200, await numberConflicts(str(url.searchParams.get('store'), 30), str(url.searchParams.get('agent'), 30)));
 });
-
-route('POST', '/api/agents', async (req, res) => {
-  const agent = createAgent(await readJson(req));
-  send(res, 201, agent);
-});
+route('POST', '/api/agents', async (req, res) => send(res, 201, await createAgent(await readJson(req))));
 
 route('GET', '/api/agents/:id', async (req, res, { params }) => {
-  const agent = q.agentById.get(Number(params.id));
+  const agent = await repo.agentById(Number(params.id));
   if (!agent) throw new HttpError(404, 'Sub-agent not found.');
-  send(res, 200, { ...agent, documents: listDocuments({ agentId: agent.id }) });
+  send(res, 200, { ...agent, documents: await repo.listDocuments({ agentId: agent.id }) });
 });
 
 route('PATCH', '/api/agents/:id', async (req, res, { params }) => {
   const id = Number(params.id);
-  const current = q.agentById.get(id);
+  const current = await repo.agentById(id);
   if (!current) throw new HttpError(404, 'Sub-agent not found.');
   const input = await readJson(req);
   if (('store_number' in input && str(input.store_number) !== current.store_number) ||
       ('agent_number' in input && str(input.agent_number) !== current.agent_number)) {
     throw new HttpError(400, 'Store and agent numbers are locked and cannot be changed.');
   }
-  const fields = cleanAgent(input, { partial: true });
-  const keys = Object.keys(fields);
-  if (keys.length) {
-    db.prepare(`UPDATE sub_agents SET ${keys.map(k => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`)
-      .run(...Object.values(fields), id);
-  }
-  send(res, 200, q.agentById.get(id));
+  send(res, 200, await repo.updateAgent(id, cleanAgent(input, { partial: true })));
 });
 
-route('GET', '/api/categories', async (req, res) => send(res, 200, q.categories.all()));
-
+route('GET', '/api/categories', async (req, res) => send(res, 200, await repo.categories()));
 route('POST', '/api/categories', async (req, res) => {
   const name = str((await readJson(req)).name, 60);
   if (!name) throw new HttpError(400, 'Give the category a name.', { field: 'name' });
-  if (q.categoryByName.get(name)) throw new HttpError(409, 'That category already exists.', { field: 'name' });
-  const r = q.insertCategory.run(name);
-  send(res, 201, q.categoryById.get(r.lastInsertRowid));
+  if (await repo.categoryByName(name)) throw new HttpError(409, 'That category already exists.', { field: 'name' });
+  send(res, 201, await repo.insertCategory(name));
 });
 
 route('GET', '/api/documents', async (req, res, { url }) => {
-  send(res, 200, listDocuments({
+  send(res, 200, await repo.listDocuments({
     categoryId: Number(url.searchParams.get('category')) || undefined,
     search: str(url.searchParams.get('q'), 80) || undefined,
   }));
 });
-
 route('GET', '/api/documents/:id', async (req, res, { params }) => {
-  const doc = documentDetail(Number(params.id));
+  const doc = await documentDetail(Number(params.id));
   if (!doc) throw new HttpError(404, 'Document not found.');
   send(res, 200, doc);
 });
 
-const UPLOAD_LIMIT = config.MAX_FILE_BYTES + 64 * 1024; // file plus form overhead
+// --- uploads through the app (disk mode) ---
+const UPLOAD_LIMIT = config.MAX_FILE_BYTES + 64 * 1024;
+
+async function fileFromForm(form) {
+  const file = form.get('file');
+  if (!file || typeof file === 'string') throw new HttpError(400, 'Choose a file to upload.', { field: 'file' });
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const { ext, mime } = checkContent(file.name, buffer.subarray(0, 16), buffer.length);
+  const stored = await storage.save(ext, buffer, mime);
+  return { name: cleanName(file.name), stored, mime, size: buffer.length };
+}
+
+async function saveRecord(stored, fn) {
+  try { return await fn(); } catch (e) { await storage.remove(stored); throw e; }
+}
 
 route('POST', '/api/agents/:id/documents', async (req, res, { params, user }) => {
-  const agent = q.agentById.get(Number(params.id));
+  const agent = await repo.agentById(Number(params.id));
   if (!agent) throw new HttpError(404, 'Sub-agent not found.');
   const form = await readForm(req, UPLOAD_LIMIT);
-  const f = await fileFromForm(form);
-  const title = str(form.get('title'), 160) || f.name.replace(/\.[^.]+$/, '');
-  const stored = files.saveFile(f.ext, f.buffer);
-  const docId = withCleanup(stored, () => tx(() => {
-    const cat = getCategory(form);
-    const r = q.insertDocument.run(agent.id, cat.id, title);
-    q.insertVersion.run(r.lastInsertRowid, 1, f.name, stored, f.mime, f.buffer.length, user.id);
-    return r.lastInsertRowid;
-  }));
-  send(res, 201, documentDetail(docId));
+  const docId = await guardUpload(async () => {
+    const category = categoryFrom(k => form.get(k));
+    const file = await fileFromForm(form);
+    const title = str(form.get('title'), 160) || file.name.replace(/\.[^.]+$/, '');
+    return saveRecord(file.stored, () => repo.createDocument({ agentId: agent.id, category, title, file, userId: user.id }));
+  });
+  send(res, 201, await documentDetail(docId));
 });
 
 route('POST', '/api/documents/:id/versions', async (req, res, { params, user }) => {
   const id = Number(params.id);
-  if (!q.documentById.get(id)) throw new HttpError(404, 'Document not found.');
+  if (!(await repo.documentById(id))) throw new HttpError(404, 'Document not found.');
   const form = await readForm(req, UPLOAD_LIMIT);
-  const f = await fileFromForm(form);
-  const stored = files.saveFile(f.ext, f.buffer);
-  withCleanup(stored, () => tx(() => {
-    const v = q.nextVersion.get(id).v;
-    q.insertVersion.run(id, v, f.name, stored, f.mime, f.buffer.length, user.id);
-    q.touchDocument.run(id);
-  }));
-  send(res, 201, documentDetail(id));
+  await guardUpload(async () => {
+    const file = await fileFromForm(form);
+    return saveRecord(file.stored, () => repo.addVersion({ documentId: id, file, userId: user.id }));
+  });
+  send(res, 201, await documentDetail(id));
+});
+
+// --- uploads straight to Vercel Blob (direct mode) ---
+// 1) the browser asks for a short-lived upload token
+route('POST', '/api/uploads/token', async (req, res) => {
+  if (storage.mode !== 'direct') throw new HttpError(400, 'Direct uploads are not enabled.');
+  const body = await readJson(req);
+  // Blob's "upload completed" callback carries no cookie; it is signed and handled by the library.
+  if (body.type !== 'blob.upload-completed' && !(await auth.currentUser(req))) throw new HttpError(401, 'Please sign in.');
+  const { handleUpload } = require('@vercel/blob/client');
+  try {
+    const out = await handleUpload({
+      body, request: req,
+      onBeforeGenerateToken: async pathname => {
+        if (!isStoredName(pathname) || !pathname.startsWith('docs/')) throw new Error('Invalid file name.');
+        return { allowedContentTypes: ALLOWED_MIMES, maximumSizeInBytes: config.MAX_FILE_BYTES, addRandomSuffix: false, allowOverwrite: false };
+      },
+      onUploadCompleted: async () => { /* the browser confirms the upload itself */ },
+    });
+    send(res, 200, out);
+  } catch (e) { throw new HttpError(400, e.message || 'Could not start the upload.'); }
+}, { public: true });
+
+// 2) after uploading, the browser confirms; we check the file before recording it
+async function confirmedFile(input) {
+  const stored = str(input.pathname, 120);
+  const name = cleanName(input.original_name);
+  if (!isStoredName(stored) || !stored.startsWith('docs/')) throw new HttpError(400, 'Unknown upload.');
+  if (extOf(stored) !== extOf(name) && !(['jpg', 'jpeg'].includes(extOf(stored)) && ['jpg', 'jpeg'].includes(extOf(name)))) throw new HttpError(400, 'File type mismatch.');
+  try {
+    const { size, head } = await storage.inspect(stored);
+    const { mime } = checkContent(name, head, size);
+    return { name, stored, mime, size };
+  } catch (e) { await storage.remove(stored); throw e; }
+}
+
+route('POST', '/api/agents/:id/documents/confirm', async (req, res, { params, user }) => {
+  if (storage.mode !== 'direct') throw new HttpError(400, 'Direct uploads are not enabled.');
+  const agent = await repo.agentById(Number(params.id));
+  if (!agent) throw new HttpError(404, 'Sub-agent not found.');
+  const input = await readJson(req);
+  const docId = await guardUpload(async () => {
+    const category = categoryFrom(k => input[k]);
+    const file = await confirmedFile(input);
+    const title = str(input.title, 160) || file.name.replace(/\.[^.]+$/, '');
+    return saveRecord(file.stored, () => repo.createDocument({ agentId: agent.id, category, title, file, userId: user.id }));
+  });
+  send(res, 201, await documentDetail(docId));
+});
+
+route('POST', '/api/documents/:id/versions/confirm', async (req, res, { params, user }) => {
+  if (storage.mode !== 'direct') throw new HttpError(400, 'Direct uploads are not enabled.');
+  const id = Number(params.id);
+  if (!(await repo.documentById(id))) throw new HttpError(404, 'Document not found.');
+  const input = await readJson(req);
+  await guardUpload(async () => {
+    const file = await confirmedFile(input);
+    return saveRecord(file.stored, () => repo.addVersion({ documentId: id, file, userId: user.id }));
+  });
+  send(res, 201, await documentDetail(id));
 });
 
 route('GET', '/api/files/:id', async (req, res, { params, url }) => {
-  const v = q.versionById.get(Number(params.id));
+  const v = await repo.versionById(Number(params.id));
   if (!v) throw new HttpError(404, 'File not found.');
-  const p = files.filePath(v.stored_name);
-  if (!fs.existsSync(p)) throw new HttpError(404, 'File is missing from storage.');
+  const f = await storage.open(v.stored_name);
+  if (!f) throw new HttpError(404, 'File is missing from storage.');
   const inline = url.searchParams.get('inline') === '1' && /^(application\/pdf|image\/(png|jpeg))$/.test(v.mime);
-  const ascii = v.original_name.replace(/[^\x20-\x7e]/g, '_');
+  const ascii = v.original_name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
   res.writeHead(200, {
     ...SECURITY_HEADERS,
     'Content-Type': v.mime,
-    'Content-Length': v.size,
-    'Cache-Control': 'private, max-age=0, no-store',
+    ...(f.size ? { 'Content-Length': f.size } : {}),
+    'Cache-Control': 'private, no-store',
     'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(v.original_name)}`,
   });
-  fs.createReadStream(p).pipe(res);
+  f.stream.on('error', () => res.destroy());
+  f.stream.pipe(res);
 });
 
 route('POST', '/api/import', async (req, res) => {
@@ -352,23 +397,24 @@ route('POST', '/api/import', async (req, res) => {
     throw new HttpError(400, 'The CSV needs store_number, agent_number and name columns.');
   }
   let created = 0; const errors = [];
-  rows.slice(1).forEach((r, i) => {
+  for (const [i, r] of rows.slice(1).entries()) {
     const input = {};
     headers.forEach((h, j) => { input[h] = r[j] ?? ''; });
     if (!input.status) delete input.status;
     if (input.lat === '' && input.lng === '') { delete input.lat; delete input.lng; }
-    try { createAgent(input); created++; } catch (e) {
-      errors.push({ row: i + 2, message: e instanceof HttpError ? e.message : 'Could not save this row.' });
+    try { await createAgent(input); created++; } catch (e) {
+      errors.push({ row: i + 2, message: e instanceof HttpError ? e.message : isUniqueError(e) ? 'That store or agent number is already in use.' : 'Could not save this row.' });
     }
-  });
+  }
   send(res, 200, { created, errors });
 });
 
-// ---------- static files ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.csv': 'text/csv; charset=utf-8', '.webmanifest': 'application/manifest+json' };
+// ---------- static files (local / server mode; Vercel serves /public itself) ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.csv': 'text/csv; charset=utf-8' };
 
 function serveStatic(req, res, pathname) {
-  let rel = decodeURIComponent(pathname);
+  let rel;
+  try { rel = decodeURIComponent(pathname); } catch { return send(res, 400, 'Bad request'); }
   if (rel === '/' || !path.extname(rel)) rel = '/index.html';
   const p = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!p.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(p) || !fs.statSync(p).isFile()) return send(res, 404, 'Not found');
@@ -380,44 +426,52 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(p).pipe(res);
 }
 
-// ---------- server ----------
-const server = http.createServer(async (req, res) => {
+const isUniqueError = e => e && (e.code === '23505' || /UNIQUE constraint failed|duplicate key/.test(String(e.message)));
+
+// ---------- request handler (used by both the local server and Vercel) ----------
+async function handler(req, res) {
   const url = new URL(req.url, 'http://local');
   try {
     if (!url.pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
       return serveStatic(req, res, url.pathname);
     }
-    // Block cross-site writes: a browser always sends Origin on these requests.
+    // Block cross-site writes: browsers always send Origin on these requests.
     if (req.method !== 'GET' && req.headers.origin) {
       const originHost = (() => { try { return new URL(req.headers.origin).host; } catch { return ''; } })();
-      if (originHost !== req.headers.host) throw new HttpError(403, 'Cross-site request blocked.');
+      const host = req.headers['x-forwarded-host'] || req.headers.host;
+      if (originHost !== host) throw new HttpError(403, 'Cross-site request blocked.');
     }
+    await repo.ready();
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = r.re.exec(url.pathname);
       if (!m) continue;
       const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
-      const user = r.public ? null : auth.currentUser(req);
+      const user = r.public ? null : await auth.currentUser(req);
       if (!r.public && !user) throw new HttpError(401, 'Please sign in.');
       return await r.handler(req, res, { params, url, user });
     }
     throw new HttpError(404, 'Not found.');
   } catch (e) {
+    if (res.headersSent) { res.destroy(); return; }
     if (e instanceof HttpError) return send(res, e.status, { error: e.message, ...(e.extra || {}) });
-    if (String(e.message).includes('UNIQUE constraint failed')) return send(res, 409, { error: 'That store or agent number is already in use.' });
-    if (String(e.message).includes('cannot be changed')) return send(res, 400, { error: e.message });
+    if (e.status === 503) return send(res, 503, { error: e.message });
+    if (isUniqueError(e)) return send(res, 409, { error: 'That store or agent number is already in use.' });
+    if (String(e.message).includes('cannot be changed')) return send(res, 400, { error: 'Store and agent numbers cannot be changed.' });
     console.error(e);
-    if (!res.headersSent) send(res, 500, { error: 'Something went wrong on the server.' });
-    else res.destroy();
+    send(res, 500, { error: 'Something went wrong on the server.' });
   }
-});
+}
+
+const server = http.createServer(handler);
 
 if (require.main === module) {
-  server.listen(config.PORT, config.HOST, () => {
+  server.listen(config.PORT, config.HOST, async () => {
     console.log(`Sub-Agent Manager running at http://${config.HOST}:${config.PORT}`);
-    if (q.countUsers.get().n === 0) console.log('No users yet. Create one with: npm run create-user -- you@example.com "a strong password" "Your Name"');
+    await repo.ready();
+    if ((await repo.countUsers()) === 0) console.log('No users yet. Create one with: npm run create-user -- you@example.com "a strong password" "Your Name"');
   });
 }
 
-module.exports = { server, parseCsv };
+module.exports = { server, handler, parseCsv };

@@ -7,9 +7,15 @@ const os = require('node:os');
 const path = require('node:path');
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sam-test-'));
-const { q } = require('../lib/db');
+const repo = require('../lib/db');
 const { hashPassword } = require('../lib/auth');
 const { server, parseCsv } = require('../server');
+
+// TEST_PG=1 runs the whole suite against a local Postgres (see test/pg-shim.js).
+if (process.env.TEST_PG) {
+  const pool = require('./pg-shim').createPool(process.env.TEST_PG_ARGS.split(' '));
+  repo.usePgPool(pool);
+}
 
 let base, cookie = '';
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
@@ -33,11 +39,22 @@ const fileForm = (name, buf, extra = {}) => {
 };
 
 test.before(async () => {
-  q.insertUser.run('admin@example.com', 'Admin', hashPassword('correct-horse-1'));
+  const d = await repo.ready();
+  if (d.dialect === 'pg') {
+    await d.exec('TRUNCATE users, sessions, sub_agents, documents, document_versions, categories RESTART IDENTITY CASCADE');
+    await d.run('INSERT INTO categories (name, created_at) VALUES (?, ?)', ['Agreements', repo.now()]);
+  }
+  await repo.insertUser('admin@example.com', 'Admin', hashPassword('correct-horse-1'));
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
-test.after(() => { server.close(); fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true }); });
+test.after(async () => { server.close(); await repo.close(); fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true }); });
+
+test('setup screen is off once a user exists', async () => {
+  const c = await call('GET', '/api/config');
+  assert.equal(c.body.setupNeeded, false); assert.equal(c.body.uploadMode, 'server');
+  assert.equal((await call('POST', '/api/setup', { json: { code: 'x', email: 'a@b.co', password: '0123456789' } })).status, 403);
+});
 
 test('requires sign-in', async () => {
   assert.equal((await call('GET', '/api/agents')).status, 401);
@@ -66,7 +83,7 @@ test('store and agent numbers are locked; other fields can change', async () => 
   const ok = await call('PATCH', `/api/agents/${agentId}`, { json: { name: 'Rongai Cash Hub Ltd', status: 'Suspended' } });
   assert.equal(ok.status, 200); assert.equal(ok.body.name, 'Rongai Cash Hub Ltd'); assert.equal(ok.body.store_number, '104221');
   // even direct SQL cannot change them
-  assert.throws(() => require('../lib/db').db.prepare("UPDATE sub_agents SET store_number = 'x' WHERE id = ?").run(agentId), /cannot be changed/);
+  await assert.rejects(repo.connect().run("UPDATE sub_agents SET store_number = 'x' WHERE id = ?", [agentId]), /cannot be changed/);
   assert.equal((await call('PATCH', `/api/agents/${agentId}`, { json: { status: 'Gone' } })).status, 400);
 });
 

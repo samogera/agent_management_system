@@ -20,8 +20,28 @@ A simple admin system for managing M-Pesa sub-agents: their store and agent numb
 
 ## Requirements
 
-- **Node.js 22.5 or newer** (it uses the SQLite built into Node). Nothing else to install: there are no npm packages.
+- **Node.js 22.5 or newer** (it uses the SQLite built into Node). Running locally needs no `npm install`; the two packages (`pg`, `@vercel/blob`) are only used on Vercel.
 - The browser loads the map (Leaflet, CARTO/OpenStreetMap tiles) and place search (OpenStreetMap Nominatim) from the internet. Both are free; no API keys.
+
+## Two ways to run it
+
+| | On your computer or a server | On Vercel |
+| --- | --- | --- |
+| Database | SQLite file in `data/` | Neon Postgres (`DATABASE_URL`) |
+| Documents | Files in `data/uploads/` | Private Vercel Blob store |
+| Uploads | Through the app | Straight from the browser to Blob (Vercel caps requests at 4.5 MB) |
+
+The app picks the mode by itself from the environment variables.
+
+## Deploy on Vercel
+
+1. Import this GitHub repository in Vercel (framework: **Other**). `vercel.json` sets the build, the `public/` folder and the Frankfurt (`fra1`) region.
+2. **Storage › Create › Neon** (free plan), region **Frankfurt (eu-central-1)**, and connect it to the project. This adds `DATABASE_URL`. Tables are created on first use.
+3. **Storage › Create › Blob**, access **Private**, and connect it to the project. This adds `BLOB_READ_WRITE_TOKEN`.
+4. Environment variables: `SETUP_CODE` (a long random code, used once to create the admin account) and `NODEJS_HELPERS=0`.
+5. Redeploy, open the site, enter the setup code and create your admin account. Setup switches itself off once an account exists.
+
+To add another user later: `DATABASE_URL="<from Vercel>" npm run create-user -- them@example.com "password" "Name"` on your computer (after `npm install`).
 
 ## Run it on your computer
 
@@ -82,6 +102,10 @@ HTTPS matters for more than security: phones only share GPS location with sites 
 
 ## Backups
 
+On Vercel: Neon keeps point-in-time history of the database (see Backup & Restore in the Neon dashboard), and Blob files are stored redundantly by Vercel. For an extra copy, run `pg_dump "$DATABASE_URL" > backup.sql` from your computer.
+
+On your own server:
+
 ```bash
 npm run backup                          # writes backups/<date>/ with app.db and uploads/
 BACKUP_DIR=/mnt/backup BACKUP_KEEP=30 npm run backup
@@ -101,7 +125,7 @@ In Excel choose **File › Save As › CSV**, then **Sub-agents › List › Imp
 npm test
 ```
 
-Covers sign-in, unique and locked numbers, uploads and versions, the 5 MB limit, file-type checks, downloads, search, CSV import and cross-site request blocking.
+Runs on SQLite by default. `TEST_PG=1 TEST_PG_ARGS="-h <host> -U <user> -d <db>" npm test` runs the same suite against a real Postgres (needs `psql`). Covers sign-in, unique and locked numbers, uploads and versions, the 5 MB limit, file-type checks, downloads, search, CSV import and cross-site request blocking.
 
 ## Notes
 
@@ -112,12 +136,15 @@ Covers sign-in, unique and locked numbers, uploads and versions, the 5 MB limit,
 ## Project layout
 
 ```
-server.js            web server and API
-lib/db.js            database tables and queries
+server.js            web server and API (also used by Vercel through api/index.js)
+api/index.js         Vercel function entry
+vercel.json          Vercel build, region, routing and security headers
+lib/db.js            database tables and queries (SQLite or Postgres)
+lib/sql.js           small adapter over SQLite and Postgres
 lib/auth.js          passwords and sign-in sessions
-lib/files.js         upload checks and storage
+lib/files.js         upload checks and storage (disk or private Vercel Blob)
 lib/config.js        settings
 public/              the web app (index.html, app.js, app.css)
-scripts/             create-user, backup, seed-demo
+scripts/             create-user, backup, seed-demo, build (bundles the Blob uploader)
 test/api.test.js     automated tests
 ```

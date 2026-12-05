@@ -88,6 +88,31 @@ function checkLocalFile(file) {
   return null;
 }
 
+const MIME = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', doc: 'application/msword', xls: 'application/vnd.ms-excel',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+
+// Send a file as a new document (agentId) or a new version (docId).
+// On Vercel the file goes straight to private Blob storage, then the app checks and records it.
+async function sendDocument({ agentId, docId, file, categoryId, newCategory, title, onProgress }) {
+  const fields = {};
+  if (!docId) { if (newCategory) fields.new_category = newCategory; else fields.category_id = categoryId; if (title) fields.title = title; }
+  if (state.config.uploadMode === 'direct') {
+    const { upload: blobUpload } = await import('/vendor/blob-client.js');
+    const ext = extOf(file.name);
+    const pathname = `docs/${crypto.randomUUID()}.${ext}`;
+    await blobUpload(pathname, file, {
+      access: 'private', handleUploadUrl: '/api/uploads/token', contentType: MIME[ext],
+      onUploadProgress: p => onProgress && onProgress(p.percentage / 100),
+    });
+    const target = docId ? `/api/documents/${docId}/versions/confirm` : `/api/agents/${agentId}/documents/confirm`;
+    return api(target, { method: 'POST', json: { ...fields, pathname, original_name: file.name } });
+  }
+  const fd = new FormData();
+  Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
+  fd.append('file', file);
+  return upload(docId ? `/api/documents/${docId}/versions` : `/api/agents/${agentId}/documents`, fd, onProgress);
+}
+
 const hasLeaflet = () => typeof window.L !== 'undefined' && typeof window.L.map === 'function';
 const tiles = () => L.tileLayer(TILE_URL, { attribution: TILE_ATTR, subdomains: 'abcd', maxZoom: 19 });
 const pinIcon = (color = '#1d1d1f', size = 30) => L.divIcon({
@@ -96,7 +121,7 @@ const pinIcon = (color = '#1d1d1f', size = 30) => L.divIcon({
 });
 
 // ---------- state & routing ----------
-const state = { me: null, agents: null, categories: null, cleanup: [] };
+const state = { me: null, config: { uploadMode: 'server' }, agents: null, categories: null, cleanup: [] };
 
 function invalidate() { state.agents = null; state.categories = null; }
 async function getAgents() { if (!state.agents) state.agents = await api('/api/agents'); return state.agents; }
@@ -137,6 +162,7 @@ function renderLogin() {
     <div class="field"><label for="le">Email</label><input class="input" id="le" type="email" autocomplete="username" required></div>
     <div class="field"><label for="lp">Password</label><input class="input" id="lp" type="password" autocomplete="current-password" required></div>
     <div id="lerr" class="error-box" hidden></div>
+    ${state.config.setupNeeded ? '<p class="muted" style="margin:0;font-size:13px">No account exists yet. Create one with <code>npm run create-user</code>.</p>' : ''}
     <button class="btn primary block" type="submit">Sign in</button>
   </form></div>`;
   $('#le').focus();
@@ -147,6 +173,28 @@ function renderLogin() {
       state.me = await api('/api/login', { method: 'POST', json: { email: $('#le').value, password: $('#lp').value } });
       renderShell(); route();
     } catch (err) { const box = $('#lerr'); box.textContent = err.message; box.hidden = false; btn.disabled = false; }
+  });
+}
+
+function renderSetup() {
+  $('#app').innerHTML = `
+  <div class="login"><form class="card" id="setupForm" novalidate>
+    <div><h1>Welcome</h1><p class="muted" style="margin:4px 0 0">Create the admin account. You need the one-time setup code.</p></div>
+    <div class="field"><label for="sc">Setup code</label><input class="input" id="sc" autocomplete="one-time-code" required></div>
+    <div class="field"><label for="sn">Your name</label><input class="input" id="sn" autocomplete="name"></div>
+    <div class="field"><label for="se">Email</label><input class="input" id="se" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="sp">Password <span class="muted">(at least 10 characters)</span></label><input class="input" id="sp" type="password" autocomplete="new-password" required minlength="10"></div>
+    <div id="serr" class="error-box" hidden></div>
+    <button class="btn primary block" type="submit">Create account</button>
+  </form></div>`;
+  $('#sc').focus();
+  $('#setupForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button'); btn.disabled = true;
+    try {
+      state.me = await api('/api/setup', { method: 'POST', json: { code: $('#sc').value.trim(), name: $('#sn').value, email: $('#se').value, password: $('#sp').value } });
+      state.config.setupNeeded = false; renderShell(); route();
+    } catch (err) { const box = $('#serr'); box.textContent = err.message; box.hidden = false; btn.disabled = false; }
   });
 }
 
@@ -605,18 +653,17 @@ async function uploadModal(agent, categoryId, doc = null) {
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); };
   $('#upCat', m)?.addEventListener('change', e => { $('#newCatField', m).hidden = e.target.value !== 'new'; });
   $('#upGo', m).onclick = async () => {
-    const fd = new FormData();
+    const opts = { file, agentId: agent.id, docId: isVersion ? doc.id : null };
     if (!isVersion) {
       const c = $('#upCat', m).value;
-      if (c === 'new') { if (!$('#upNewCat', m).value.trim()) return toast('Name the new category.', true); fd.append('new_category', $('#upNewCat', m).value.trim()); }
-      else fd.append('category_id', c);
-      fd.append('title', $('#upTitle', m).value.trim());
+      if (c === 'new') { if (!$('#upNewCat', m).value.trim()) return toast('Name the new category.', true); opts.newCategory = $('#upNewCat', m).value.trim(); }
+      else opts.categoryId = c;
+      opts.title = $('#upTitle', m).value.trim();
     }
-    fd.append('file', file);
     $('#upGo', m).disabled = true;
     const prog = $('#upProg', m); prog.hidden = false;
     try {
-      const d = await upload(isVersion ? `/api/documents/${doc.id}/versions` : `/api/agents/${agent.id}/documents`, fd, p => { prog.firstElementChild.style.width = Math.round(p * 100) + '%'; });
+      const d = await sendDocument({ ...opts, onProgress: p => { prog.firstElementChild.style.width = Math.round(p * 100) + '%'; } });
       invalidate(); closeModal();
       toast(isVersion ? `Version ${d.versions[0].version} uploaded` : 'Document uploaded');
       go(`#/agents/${agent.id}?folder=${d.category_id}`);
@@ -850,9 +897,9 @@ async function viewAgentForm(view) {
     try {
       const created = await api('/api/agents', { method: 'POST', json: data });
       let failed = 0;
+      const catId = $('#fCat').value;
       for (const f of files) {
-        const fd = new FormData(); fd.append('category_id', $('#fCat').value); fd.append('file', f);
-        try { await upload(`/api/agents/${created.id}/documents`, fd); } catch { failed++; }
+        try { await sendDocument({ agentId: created.id, file: f, categoryId: catId }); } catch { failed++; }
       }
       invalidate();
       toast(failed ? `Saved. ${failed} file(s) could not be uploaded.` : `${created.name} added`, !!failed);
@@ -920,6 +967,8 @@ async function viewDocuments(view, params) {
 // ---------- start ----------
 window.addEventListener('hashchange', route);
 (async function start() {
+  try { state.config = await api('/api/config'); } catch { /* keep defaults */ }
+  if (state.config.setupNeeded && state.config.setupEnabled) return renderSetup();
   try { state.me = await api('/api/me'); } catch { return; }
   renderShell(); route();
 })();

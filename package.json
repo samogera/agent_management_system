@@ -9,10 +9,18 @@
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",
+    "build": "node scripts/build.js",
     "create-user": "node --disable-warning=ExperimentalWarning scripts/create-user.js",
     "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js",
     "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/api.test.js"
   },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@vercel/blob": "latest",
+    "pg": "^8.13.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
 }
