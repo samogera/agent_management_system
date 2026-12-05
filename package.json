@@ -1,0 +1,18 @@
+{
+  "name": "subagent-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Simple admin system for managing M-Pesa sub-agents, their locations and documents.",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "create-user": "node --disable-warning=ExperimentalWarning scripts/create-user.js",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js",
+    "seed:demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/api.test.js"
+  },
+  "license": "UNLICENSED"
+}

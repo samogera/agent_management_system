@@ -1,0 +1,131 @@
+'use strict';
+// End-to-end API tests. Run: npm test
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sam-test-'));
+const { q } = require('../lib/db');
+const { hashPassword } = require('../lib/auth');
+const { server, parseCsv } = require('../server');
+
+let base, cookie = '';
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+
+async function call(method, p, { json, form, headers = {} } = {}) {
+  const init = { method, headers: { cookie, ...headers } };
+  if (json) { init.headers['content-type'] = 'application/json'; init.body = JSON.stringify(json); }
+  if (form) init.body = form;
+  const res = await fetch(base + p, init);
+  const set = res.headers.get('set-cookie');
+  if (set) cookie = set.split(';')[0];
+  const text = await res.text();
+  let body = text; try { body = JSON.parse(text); } catch { /* not json */ }
+  return { status: res.status, body, headers: res.headers };
+}
+const fileForm = (name, buf, extra = {}) => {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(extra)) fd.append(k, v);
+  fd.append('file', new Blob([buf]), name);
+  return fd;
+};
+
+test.before(async () => {
+  q.insertUser.run('admin@example.com', 'Admin', hashPassword('correct-horse-1'));
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+test.after(() => { server.close(); fs.rmSync(process.env.DATA_DIR, { recursive: true, force: true }); });
+
+test('requires sign-in', async () => {
+  assert.equal((await call('GET', '/api/agents')).status, 401);
+  assert.equal((await call('POST', '/api/login', { json: { email: 'admin@example.com', password: 'wrong' } })).status, 401);
+  assert.equal((await call('POST', '/api/login', { json: { email: 'admin@example.com', password: 'correct-horse-1' } })).status, 200);
+  assert.equal((await call('GET', '/api/me')).body.email, 'admin@example.com');
+});
+
+let agentId;
+test('creates a sub-agent with unique numbers', async () => {
+  const r = await call('POST', '/api/agents', { json: { store_number: '104221', agent_number: '300512', name: 'Rongai Cash Hub', phone: '0711904337', area: 'Rongai', county: 'Kajiado', lat: -1.3962, lng: 36.7594 } });
+  assert.equal(r.status, 201); agentId = r.body.id;
+  const dupStore = await call('POST', '/api/agents', { json: { store_number: '104221', agent_number: '999', name: 'Other' } });
+  assert.equal(dupStore.status, 409); assert.equal(dupStore.body.field, 'store_number');
+  const dupAgent = await call('POST', '/api/agents', { json: { store_number: '555', agent_number: '300512', name: 'Other' } });
+  assert.equal(dupAgent.status, 409); assert.equal(dupAgent.body.field, 'agent_number');
+  const missing = await call('POST', '/api/agents', { json: { agent_number: '1', name: 'x' } });
+  assert.equal(missing.status, 400); assert.equal(missing.body.field, 'store_number');
+  const check = await call('GET', '/api/agents/check?store=104221&agent=1');
+  assert.match(check.body.store_number, /Rongai Cash Hub/); assert.equal(check.body.agent_number, null);
+});
+
+test('store and agent numbers are locked; other fields can change', async () => {
+  const locked = await call('PATCH', `/api/agents/${agentId}`, { json: { store_number: '1' } });
+  assert.equal(locked.status, 400);
+  const ok = await call('PATCH', `/api/agents/${agentId}`, { json: { name: 'Rongai Cash Hub Ltd', status: 'Suspended' } });
+  assert.equal(ok.status, 200); assert.equal(ok.body.name, 'Rongai Cash Hub Ltd'); assert.equal(ok.body.store_number, '104221');
+  // even direct SQL cannot change them
+  assert.throws(() => require('../lib/db').db.prepare("UPDATE sub_agents SET store_number = 'x' WHERE id = ?").run(agentId), /cannot be changed/);
+  assert.equal((await call('PATCH', `/api/agents/${agentId}`, { json: { status: 'Gone' } })).status, 400);
+});
+
+let docId, v1;
+test('uploads documents with versions and enforces the 5 MB limit', async () => {
+  const agreements = (await call('GET', '/api/categories')).body.find(c => c.name === 'Agreements');
+  const up = await call('POST', `/api/agents/${agentId}/documents`, { form: fileForm('Signed agreement.pdf', PDF, { category_id: agreements.id }) });
+  assert.equal(up.status, 201); docId = up.body.id; v1 = up.body.versions[0].id;
+  assert.equal(up.body.title, 'Signed agreement');
+
+  const v2 = await call('POST', `/api/documents/${docId}/versions`, { form: fileForm('Signed agreement v2.pdf', PDF) });
+  assert.equal(v2.status, 201); assert.equal(v2.body.versions.length, 2); assert.equal(v2.body.versions[0].version, 2);
+
+  const big = Buffer.concat([PDF, Buffer.alloc(5 * 1024 * 1024)]);
+  const tooBig = await call('POST', `/api/agents/${agentId}/documents`, { form: fileForm('big.pdf', big, { category_id: agreements.id }) });
+  assert.ok([400, 413].includes(tooBig.status)); assert.match(tooBig.body.error, /5 MB/);
+  const huge = Buffer.concat([PDF, Buffer.alloc(8 * 1024 * 1024)]);
+  assert.equal((await call('POST', `/api/agents/${agentId}/documents`, { form: fileForm('huge.pdf', huge, { category_id: agreements.id }) })).status, 413);
+  const fake = await call('POST', `/api/agents/${agentId}/documents`, { form: fileForm('virus.pdf', Buffer.from('MZ not a pdf'), { category_id: agreements.id }) });
+  assert.equal(fake.status, 400);
+  assert.equal((await call('POST', `/api/agents/${agentId}/documents`, { form: fileForm('script.exe', PDF, { category_id: agreements.id }) })).status, 400);
+
+  const newCat = await call('POST', `/api/agents/${agentId}/documents`, { form: fileForm('permit.pdf', PDF, { new_category: 'Permits' }) });
+  assert.equal(newCat.status, 201); assert.equal(newCat.body.category, 'Permits');
+  assert.equal((await call('POST', '/api/categories', { json: { name: 'permits' } })).status, 409);
+});
+
+test('downloads the original file', async () => {
+  const r = await fetch(`${base}/api/files/${v1}`, { headers: { cookie } });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-disposition'), /attachment; filename="Signed agreement.pdf"/);
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), PDF);
+  assert.equal((await fetch(`${base}/api/files/${v1}`)).status, 401);
+});
+
+test('search, stats and document list', async () => {
+  const s = await call('GET', '/api/search?q=300512');
+  assert.equal(s.body.agents[0].id, agentId);
+  const st = await call('GET', '/api/stats');
+  assert.equal(st.body.total, 1); assert.equal(st.body.documents, 2);
+  const docs = await call('GET', '/api/documents?q=Rongai');
+  assert.equal(docs.body.length, 2);
+  assert.equal(docs.body.find(d => d.id === docId).version, 2);
+});
+
+test('imports sub-agents from CSV and reports bad rows', async () => {
+  const csv = 'Store No,Agent No,Name,Phone,Latitude,Longitude\n200001,400001,"Nyali Pay Point, Mombasa",0722000000,-4.04,39.67\n104221,400002,Duplicate store,,,\n200003,400003,,,,\n';
+  const r = await call('POST', '/api/import', { form: fileForm('agents.csv', Buffer.from(csv)) });
+  assert.equal(r.status, 200); assert.equal(r.body.created, 1); assert.equal(r.body.errors.length, 2);
+  assert.deepEqual(parseCsv('a,"b ""c""",d\n1,2,3'), [['a', 'b "c"', 'd'], ['1', '2', '3']]);
+});
+
+test('blocks cross-site writes and path tricks', async () => {
+  assert.equal((await call('POST', '/api/categories', { json: { name: 'X' }, headers: { origin: 'https://evil.example' } })).status, 403);
+  const r = await fetch(`${base}/..%2f..%2fserver.js`);
+  assert.equal(r.status, 404);
+});
+
+test('sign out ends the session', async () => {
+  await call('POST', '/api/logout');
+  assert.equal((await call('GET', '/api/me')).status, 401);
+});
