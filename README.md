@@ -12,7 +12,7 @@ A simple admin system for managing M-Pesa sub-agents: their store and agent numb
 - **Add a sub-agent:** only the **store number** and **agent number** are needed (unique, checked as you type). The shop name is optional; without one the sub-agent shows as "Store 104029" until they fill it in. Press **Save and send link** to create them and get a private link in one step, or open *Add more details yourself* to type contact details, set the location and upload documents now.
 - **Edit:** change any detail except the two numbers. Location can come from the phone's GPS, a place search, or clicking or dragging the pin on the map.
 - **Delete a sub-agent:** the bin button on their profile. You type the store number to confirm. Their documents and files are deleted too, and the two numbers become free to use again.
-- **Settings:** who is signed in, how many sub-agents and documents there are, storage used, and **Clear all data** (type DELETE to confirm). It deletes every sub-agent, document, file, link and extra folder; your admin account stays.
+- **Settings:** change your own name, email (the one you sign in with) and password (your current password is always needed; a new password signs out your other devices), see how many sub-agents and documents there are, storage used, and **Clear all data** (type DELETE to confirm). It deletes every sub-agent, document, file, link and extra folder; your admin account stays.
 - **Documents:** every document across all sub-agents, by category, with search. Only **Agreements** exists at first; add new categories at any time.
 
 - **Private self-update links:** on a profile, *Create private link* gives a one-time link (14 days) to send by WhatsApp or SMS. The sub-agent opens it on their phone (no account), fills in the shop name and contact details, sets the exact shop location by GPS, uploads documents and taps Submit. The profile updates and shows *Updated by the sub-agent*. They cannot change the store number or agent number. Only a fingerprint of each link's key is stored, so a link is shown once; create a new one any time (it cancels the old one).
@@ -52,6 +52,8 @@ The app picks the mode by itself from the environment variables.
 3. **Storage › Create › Blob**, access **Private**, and connect it to the project. This adds `BLOB_READ_WRITE_TOKEN`.
 4. Environment variables: `SETUP_CODE` (a long random code, used once to create the admin account) and `NODEJS_HELPERS=0`.
 5. Redeploy, open the site, enter the setup code and create your admin account. Setup switches itself off once an account exists.
+
+**Going live:** after setup, open **Settings › Change name, email or password** and put in the real admin email and a strong password. Then use **Clear all data** to remove any test sub-agents.
 
 To add another user later: `DATABASE_URL="<from Vercel>" npm run create-user -- them@example.com "password" "Name"` on your computer (after `npm install`).
 

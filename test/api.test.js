@@ -226,3 +226,15 @@ test('clear all data needs DELETE and keeps the admin account', async () => {
   assert.equal((await call('GET', '/api/me')).status, 200);
   assert.equal((await call('GET', '/api/alerts')).body.unread, 0);
 });
+
+test('admin can change name, email and password with the current password', async () => {
+  const bad = await call('PATCH', '/api/me', { json: { current_password: 'nope', email: 'owner@example.com' } });
+  assert.equal(bad.status, 403);
+  assert.equal((await call('PATCH', '/api/me', { json: { current_password: 'correct-horse-1', email: 'not-an-email' } })).status, 400);
+  assert.equal((await call('PATCH', '/api/me', { json: { current_password: 'correct-horse-1', new_password: 'short' } })).status, 400);
+  const ok = await call('PATCH', '/api/me', { json: { current_password: 'correct-horse-1', name: 'Samuel', email: 'owner@example.com', new_password: 'a-new-long-password' } });
+  assert.equal(ok.status, 200); assert.equal(ok.body.email, 'owner@example.com');
+  assert.equal((await call('GET', '/api/me')).body.name, 'Samuel'); // still signed in on this device
+  assert.equal((await call('POST', '/api/login', { json: { email: 'admin@example.com', password: 'correct-horse-1' } })).status, 401);
+  assert.equal((await call('POST', '/api/login', { json: { email: 'owner@example.com', password: 'a-new-long-password' } })).status, 200);
+});

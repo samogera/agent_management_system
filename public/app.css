@@ -515,3 +515,4 @@ table.list tr.clickable:hover td { background: #fafafc; }
 .danger-zone .t { color: var(--red); }
 @media (max-width: 560px) { .set-row { flex-direction: column; align-items: flex-start; } }
 .login-logo { display: block; border-radius: 12px; margin-bottom: 14px; box-shadow: 0 6px 18px rgba(10,95,224,.25); }
+.bell-count[hidden] { display: none; }

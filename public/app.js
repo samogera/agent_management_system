@@ -1234,7 +1234,7 @@ async function viewSettings(view) {
   <div class="settings">
     <div class="page-head" style="margin:0"><div><h1>Settings</h1></div></div>
     <section class="card set-card">
-      <div class="set-row"><div><div class="t">Signed in as</div><div class="s">${esc(state.me.name || '')} · ${esc(state.me.email)}</div></div></div>
+      <div class="set-row"><div><div class="t">Your account</div><div class="s">${esc(state.me.name || 'Admin')} · ${esc(state.me.email)}</div></div><button class="btn small" id="acctBtn">Change name, email or password</button></div>
       <div class="set-row"><div><div class="t">Sub-agents</div><div class="s">${s.total} saved</div></div><a class="link-btn" href="#/agents?view=list">Open</a></div>
       <div class="set-row"><div><div class="t">Documents</div><div class="s">${s.documents} · ${fmtBytes(st.bytes)} of ${fmtBytes(st.limit)}</div></div><a class="link-btn" href="#/documents">Open</a></div>
       <div class="set-row"><div><div class="t">Database</div><div class="s">${fmtBytes(st.dbBytes)} of ${fmtBytes(st.dbLimit)}</div></div></div>
@@ -1243,6 +1243,7 @@ async function viewSettings(view) {
       <div class="set-row"><div><div class="t">Clear all data</div><div class="s">Deletes every sub-agent, document, file, link and extra folder. Your sign-in stays. This cannot be undone.</div></div><button class="btn danger" id="clearBtn">Clear all data</button></div>
     </section>
   </div>`;
+  $('#acctBtn').onclick = () => accountModal();
   $('#clearBtn').onclick = () => {
     const m = openModal('Clear all data?', `
       <p style="margin:0">This deletes <b>${s.total} sub-agents</b> and <b>${s.documents} documents</b> with all their files. Your admin account stays.</p>
@@ -1255,6 +1256,40 @@ async function viewSettings(view) {
       try { await api('/api/admin/clear', { method: 'POST', json: { confirm: 'DELETE' } }); invalidate(); closeModal(); toast('All data cleared'); refreshNavCount(); refreshAlerts(); route(); }
       catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Clear all data'; }
     };
+  };
+}
+
+function accountModal() {
+  const me = state.me;
+  const m = openModal('Your account', `
+    <div class="grid2">
+      <div class="field"><label for="acName">Name</label><input class="input" id="acName" maxlength="100" value="${esc(me.name || '')}" autocomplete="name"></div>
+      <div class="field"><label for="acEmail">Email (used to sign in)</label><input class="input" id="acEmail" type="email" maxlength="200" value="${esc(me.email)}" autocomplete="username"></div>
+      <div class="field"><label for="acNew">New password <span class="muted" style="font-weight:400">(leave empty to keep)</span></label><input class="input" id="acNew" type="password" autocomplete="new-password" minlength="10"><div class="hint">At least 10 characters</div></div>
+      <div class="field"><label for="acNew2">Repeat new password</label><input class="input" id="acNew2" type="password" autocomplete="new-password"></div>
+    </div>
+    <div class="field"><label for="acCur">Current password *</label><input class="input" id="acCur" type="password" autocomplete="current-password"><div class="hint">Needed to save any change. Changing the password signs out your other devices.</div></div>
+    <div id="acErr"></div>`,
+  `<button class="btn" data-close>Cancel</button><button class="btn primary" id="acSave">Save</button>`, { wide: true });
+  const v = id => $(`#${id}`, m).value;
+  $('#acSave', m).onclick = async () => {
+    $$('.input.bad', m).forEach(i => i.classList.remove('bad'));
+    const bad = (id, msg) => { $(`#${id}`, m).classList.add('bad'); $(`#${id}`, m).focus(); $('#acErr', m).innerHTML = `<div class="error-box">${esc(msg)}</div>`; };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('acEmail').trim())) return bad('acEmail', 'Enter a valid email.');
+    if (v('acNew') && v('acNew').length < 10) return bad('acNew', 'Use a new password of at least 10 characters.');
+    if (v('acNew') !== v('acNew2')) return bad('acNew2', 'The two new passwords are not the same.');
+    if (!v('acCur')) return bad('acCur', 'Enter your current password.');
+    $('#acSave', m).disabled = true;
+    try {
+      const u = await api('/api/me', { method: 'PATCH', json: { name: v('acName').trim(), email: v('acEmail').trim(), current_password: v('acCur'), new_password: v('acNew') || undefined } });
+      state.me = { ...state.me, ...u };
+      closeModal(); toast(v('acNew') ? 'Account and password saved' : 'Account saved');
+      renderShell(); route();
+    } catch (e) {
+      $('#acSave', m).disabled = false;
+      const map = { current_password: 'acCur', email: 'acEmail', new_password: 'acNew' };
+      bad(map[e.field] || 'acCur', e.message);
+    }
   };
 }
 

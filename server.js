@@ -215,6 +215,30 @@ route('POST', '/api/logout', async (req, res) => {
 }, { public: true });
 
 route('GET', '/api/me', async (req, res, { user }) => send(res, 200, { id: user.id, email: user.email, name: user.name }));
+// Change your own name, email or password. Always needs the current password.
+route('PATCH', '/api/me', async (req, res, { user }) => {
+  const input = await readJson(req);
+  const full = await repo.userByEmail(user.email);
+  if (!auth.verifyPassword(String(input.current_password || ''), full.password_hash)) {
+    throw new HttpError(403, 'Your current password is not correct.', { field: 'current_password' });
+  }
+  const email = 'email' in input ? str(input.email, 200) : user.email;
+  const name = 'name' in input ? str(input.name, 100) : user.name;
+  if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Enter a valid email.', { field: 'email' });
+  const other = await repo.userByEmail(email);
+  if (other && other.id !== user.id) throw new HttpError(409, 'Another account already uses this email.', { field: 'email' });
+  let hash = full.password_hash, headers = {};
+  if (input.new_password) {
+    if (String(input.new_password).length < 10) throw new HttpError(400, 'Use a new password of at least 10 characters.', { field: 'new_password' });
+    hash = auth.hashPassword(String(input.new_password));
+  }
+  await repo.updateUser(user.id, email, name, hash);
+  if (input.new_password) {
+    await repo.deleteUserSessions(user.id); // sign out every other device
+    headers = { 'Set-Cookie': await auth.createSession(user.id) };
+  }
+  send(res, 200, { id: user.id, email, name }, headers);
+});
 function storageInfo(bytes, dbBytes) {
   const limit = config.STORAGE_LIMIT_MB * 1048576, dbLimit = config.DB_LIMIT_MB * 1048576;
   const pct = Math.min(100, bytes / limit * 100), dbPct = Math.min(100, dbBytes / dbLimit * 100);
