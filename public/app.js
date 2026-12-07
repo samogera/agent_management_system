@@ -25,14 +25,14 @@ const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const TILE_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 const I = {
-  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
+  home: '<span class="ico ico-home" aria-hidden="true"></span>',
   users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/></svg>',
-  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  folder: '<span class="ico ico-folder" aria-hidden="true"></span>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
-  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 4-6 2.5v13L9 17l6 2.5 6-2.5v-13L15 6.5z"/><path d="M9 4v13M15 6.5v13"/></svg>',
+  map: '<span class="ico ico-map" aria-hidden="true"></span>',
   list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>',
-  pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
+  pin: '<span class="ico ico-pin" aria-hidden="true"></span>',
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 6 6 6-6 6"/></svg>',
@@ -54,22 +54,23 @@ function toast(msg, isErr = false) {
 }
 
 async function api(path, opts = {}) {
-  const init = { method: opts.method || 'GET', headers: {}, credentials: 'same-origin' };
+  const init = { method: opts.method || 'GET', headers: { ...(opts.headers || {}) }, credentials: 'same-origin' };
   if (opts.json !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.json); }
   if (opts.form) init.body = opts.form;
   const res = await fetch(path, init);
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
-  if (res.status === 401 && path !== '/api/login') { state.me = null; renderLogin(); throw Object.assign(new Error('Please sign in.'), { status: 401 }); }
+  if (res.status === 401 && path !== '/api/login' && !init.headers['X-Link-Token']) { state.me = null; renderLogin(); throw Object.assign(new Error('Please sign in.'), { status: 401 }); }
   if (!res.ok) throw Object.assign(new Error((data && data.error) || 'Something went wrong.'), { status: res.status, field: data && data.field });
   return data;
 }
 
 // Upload with progress (fetch has no upload progress).
-function upload(path, form, onProgress) {
+function upload(path, form, onProgress, headers = {}) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('POST', path);
+    Object.entries(headers).forEach(([k, v]) => x.setRequestHeader(k, v));
     x.upload.onprogress = e => e.lengthComputable && onProgress && onProgress(e.loaded / e.total);
     x.onload = () => {
       let d = null; try { d = JSON.parse(x.responseText); } catch { /* ignore */ }
@@ -93,24 +94,26 @@ const MIME = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', pn
 
 // Send a file as a new document (agentId) or a new version (docId).
 // On Vercel the file goes straight to private Blob storage, then the app checks and records it.
-async function sendDocument({ agentId, docId, file, categoryId, newCategory, title, onProgress }) {
+async function sendDocument({ agentId, docId, file, categoryId, newCategory, title, onProgress, linkToken }) {
   const fields = {};
+  const headers = linkToken ? { 'X-Link-Token': linkToken } : {};
   if (!docId) { if (newCategory) fields.new_category = newCategory; else fields.category_id = categoryId; if (title) fields.title = title; }
   if (state.config.uploadMode === 'direct') {
     const { upload: blobUpload } = await import('/vendor/blob-client.js');
     const ext = extOf(file.name);
     const pathname = `docs/${crypto.randomUUID()}.${ext}`;
     await blobUpload(pathname, file, {
-      access: 'private', handleUploadUrl: '/api/uploads/token', contentType: MIME[ext],
+      access: 'private', handleUploadUrl: '/api/uploads/token', contentType: MIME[ext], headers,
       onUploadProgress: p => onProgress && onProgress(p.percentage / 100),
     });
-    const target = docId ? `/api/documents/${docId}/versions/confirm` : `/api/agents/${agentId}/documents/confirm`;
-    return api(target, { method: 'POST', json: { ...fields, pathname, original_name: file.name } });
+    const target = linkToken ? '/api/link/documents/confirm' : docId ? `/api/documents/${docId}/versions/confirm` : `/api/agents/${agentId}/documents/confirm`;
+    return api(target, { method: 'POST', headers, json: { ...fields, pathname, original_name: file.name } });
   }
   const fd = new FormData();
   Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
   fd.append('file', file);
-  return upload(docId ? `/api/documents/${docId}/versions` : `/api/agents/${agentId}/documents`, fd, onProgress);
+  const target = linkToken ? '/api/link/documents' : docId ? `/api/documents/${docId}/versions` : `/api/agents/${agentId}/documents`;
+  return upload(target, fd, onProgress, headers);
 }
 
 const hasLeaflet = () => typeof window.L !== 'undefined' && typeof window.L.map === 'function';
@@ -207,7 +210,7 @@ function renderShell() {
       <div class="brand">Sub-Agent Manager</div>
       <nav class="nav">
         <a href="#/" data-nav="home">${I.home}Home</a>
-        <a href="#/agents" data-nav="agents">${I.users}Sub-agents<span class="count" id="navCount"></span></a>
+        <a href="#/agents" data-nav="agents">${I.map}Sub-agents<span class="count" id="navCount"></span></a>
         <a href="#/documents" data-nav="documents">${I.folder}Documents</a>
       </nav>
       <a class="btn primary add-btn" href="#/agents/new">${I.plus}Add sub-agent</a>
@@ -534,6 +537,7 @@ async function viewAgent(view, id, params) {
         <div>
           <div class="row"><h1>${esc(a.name)}</h1><span class="pill ${esc(a.status)}">${esc(a.status)}</span></div>
           ${loc.trim() ? `<div class="p-loc">${I.pin}${esc(loc)}</div>` : ''}
+          ${a.self_updated_at ? `<div class="self-badge">${I.folder}Updated by the sub-agent ${esc(fmtDate(a.self_updated_at))}</div>` : ''}
           <div class="row" style="margin-top:14px">
             <span class="chip" title="Locked: never changes">${I.lock}<span class="muted">Store no.</span><b class="num">${esc(a.store_number)}</b></span>
             <span class="chip" title="Locked: never changes">${I.lock}<span class="muted">Agent no.</span><b class="num">${esc(a.agent_number)}</b></span>
@@ -563,6 +567,7 @@ async function viewAgent(view, id, params) {
           <div class="row" style="margin-top:10px"><a href="https://www.google.com/maps/dir/?api=1&destination=${a.lat},${a.lng}" target="_blank" rel="noopener">Directions</a></div>`
         : `<p class="muted" style="margin:0">No map pin yet. <a href="#" id="addPin">Add location</a></p>`}
       </section>
+      <section><h2>Self-update link</h2>${linkStatusHtml(a)}</section>
       ${a.notes ? `<section><h2>Notes</h2><p style="margin:0;white-space:pre-wrap">${esc(a.notes)}</p></section>` : ''}
     </aside>
   </div>`;
@@ -610,6 +615,11 @@ async function viewAgent(view, id, params) {
     }
   });
   $('#uploadBtn').onclick = () => uploadModal(a, openCat);
+  $('#linkNew')?.addEventListener('click', () => createLinkModal(a));
+  $('#linkCancel')?.addEventListener('click', async () => {
+    if (!confirm('Cancel this link? The sub-agent will no longer be able to use it.')) return;
+    await api(`/api/agents/${a.id}/links/cancel`, { method: 'POST' }); toast('Link cancelled'); route();
+  });
   $('#editBtn').onclick = $('#editBtn2').onclick = () => editAgentModal(a);
   $('#addPin')?.addEventListener('click', e => { e.preventDefault(); editAgentModal(a); });
 
@@ -620,6 +630,139 @@ async function viewAgent(view, id, params) {
     L.marker([a.lat, a.lng], { icon: pinIcon(STATUS_COLOR[a.status]) }).addTo(mm);
     state.cleanup.push(() => mm.remove());
   } else if (a.lat != null) $('#miniMap').innerHTML = '<div class="map-fallback">Map unavailable offline</div>';
+}
+
+// ---------- private self-update links ----------
+function linkStatusHtml(a) {
+  const l = a.link;
+  const intro = '<p class="muted" style="margin:0 0 10px;font-size:13px">Send the sub-agent a private link. On their phone they confirm contact details, set the exact shop location and upload documents. Their answers update this profile.</p>';
+  if (!l) return intro + `<button class="btn primary small" id="linkNew">${I.pin}Create private link</button>`;
+  const lines = {
+    open: `<div class="link-state open">Link sent · open until ${esc(new Date(l.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }))}</div>`,
+    submitted: `<div class="link-state done">${I.folder}Submitted ${esc(fmtDate(l.submitted_at))}</div>`,
+    expired: '<div class="link-state">The last link expired without being used</div>',
+    cancelled: '<div class="link-state">The last link was cancelled</div>',
+  };
+  return intro + lines[l.state] + `<div class="row" style="margin-top:10px"><button class="btn small" id="linkNew">${l.state === 'open' ? 'Create a new link' : 'Send a new link'}</button>${l.state === 'open' ? '<button class="btn small" id="linkCancel">Cancel link</button>' : ''}</div>`;
+}
+
+function intlPhone(p) {
+  const d = String(p || '').replace(/\D/g, '');
+  if (/^0[17]\d{8}$/.test(d)) return '254' + d.slice(1);
+  if (/^254[17]\d{8}$/.test(d)) return d;
+  return '';
+}
+
+async function createLinkModal(a) {
+  let r;
+  try { r = await api(`/api/agents/${a.id}/links`, { method: 'POST' }); } catch (e) { return toast(e.message, true); }
+  const url = `${location.origin}/s#${r.token}`;
+  const msg = `Hello ${a.owner || a.operator || ''}, please update the details for ${a.name} (store ${a.store_number}). Open this private link at your shop, set your exact location, upload your documents and press Submit: ${url}`.replace(/\s+,/, ',');
+  const phone = intlPhone(a.phone);
+  const m = openModal('Private link ready', `
+    <p class="muted" style="margin:0">Anyone with this link can update ${esc(a.name)}, so send it only to the sub-agent. It works once and expires in 14 days. It is shown only now; you can always create a new one.</p>
+    <div class="field"><label for="plink">Link</label><input class="input" id="plink" readonly value="${esc(url)}"></div>
+    <div class="row">
+      <button class="btn primary" id="plCopy">Copy link</button>
+      <a class="btn" target="_blank" rel="noopener" href="https://wa.me/${phone}?text=${encodeURIComponent(msg)}">Send on WhatsApp</a>
+      <a class="btn" href="sms:${phone ? '+' + phone : ''}?&body=${encodeURIComponent(msg)}">Send by SMS</a>
+    </div>`, `<button class="btn" data-close>Done</button>`);
+  $('#plCopy', m).onclick = async () => {
+    try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { $('#plink', m).select(); document.execCommand('copy'); toast('Link copied'); }
+  };
+  m._cleanup = [() => route()];
+}
+
+// The page a sub-agent opens from their private link (/s#key). No sign-in.
+async function renderSubmit() {
+  const token = location.hash.replace(/^#/, '');
+  const H = { 'X-Link-Token': token };
+  const app = $('#app');
+  const shell = inner => `<div class="sub-page"><div class="sub-brand">Sub-Agent Manager</div>${inner}</div>`;
+  let d;
+  try { d = await api('/api/link', { headers: H }); } catch (e) {
+    app.innerHTML = shell(`<div class="card sub-card sub-end"><span class="sub-big">${I.home}</span><h1>Link not available</h1><p class="muted">${esc(e.message)}</p></div>`);
+    return;
+  }
+  state.config.uploadMode = d.uploadMode;
+  const ag = d.agent;
+  const v = k => esc(ag[k] ?? '');
+  app.innerHTML = shell(`
+    <div class="card sub-card">
+      <div class="sub-head"><span class="sub-icon">${I.home}</span><div><h1>${esc(ag.name)}</h1>
+        <div class="row" style="margin-top:8px"><span class="chip">${I.lock}<span class="muted">Store</span><b class="num">${esc(ag.store_number)}</b></span><span class="chip">${I.lock}<span class="muted">Agent</span><b class="num">${esc(ag.agent_number)}</b></span></div></div></div>
+      <p class="muted" style="margin:14px 0 0">Please check your contact details, set your shop's exact location and upload your documents. Then press <b>Submit</b>.</p>
+    </div>
+    <section class="card sub-card form-section"><h2><span class="sub-step">1</span>Contact details</h2>
+      <div class="grid2">
+        <div class="field"><label for="fOwner">Owner</label><input class="input" id="fOwner" maxlength="200" value="${v('owner')}" autocomplete="name"></div>
+        <div class="field"><label for="fOperator">Operator</label><input class="input" id="fOperator" maxlength="200" value="${v('operator')}"></div>
+        <div class="field"><label for="fPhone">Phone *</label><input class="input" id="fPhone" type="tel" maxlength="30" value="${v('phone')}" autocomplete="tel"></div>
+        <div class="field"><label for="fAlt">Other phone</label><input class="input" id="fAlt" type="tel" maxlength="30" value="${v('alt_phone')}"></div>
+        <div class="field"><label for="fEmail">Email</label><input class="input" id="fEmail" type="email" maxlength="200" value="${v('email')}" autocomplete="email"></div>
+        <div class="field"><label for="fId">ID number</label><input class="input" id="fId" maxlength="40" value="${v('id_number')}"></div>
+      </div></section>
+    <section class="card sub-card form-section"><h2><span class="sub-step">2</span>Shop location ${I.pin}</h2>
+      <p class="muted" style="margin:-6px 0 0;font-size:13px">Best: stand at the shop with your phone and tap <b>Use my current location</b>. Then check the pin is exactly on your shop.</p>
+      ${locationPickerHtml()}</section>
+    <section class="card sub-card form-section"><h2><span class="sub-step">3</span>Documents ${I.folder}</h2>
+      <div class="field" style="max-width:320px"><label for="sCat">Type of document</label><select class="input" id="sCat">${d.categories.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
+      <div class="drop" id="sDrop" tabindex="0" role="button" aria-label="Choose files or take a photo"><span class="sub-icon" style="margin:0 auto">${I.folder}</span><div class="t">Tap to choose a file or take a photo</div><div class="muted" style="font-size:12px">PDF, JPG, PNG, Word, Excel · max 5 MB each</div></div>
+      <input type="file" id="sFiles" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,image/*">
+      <div id="sList" style="display:flex;flex-direction:column;gap:6px"></div></section>
+    <div id="sErr"></div>
+    <button class="btn primary block sub-submit" id="sGo">Submit details</button>
+    <p class="muted" style="text-align:center;font-size:12px;margin:10px 0 30px">This private link works once and expires ${esc(new Date(d.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }))}.</p>`);
+  const picker = mountLocationPicker(app, ag);
+  const list = $('#sList');
+  const line = (name, sizeTxt, status, cls = '') => `<div class="file-line ${cls}"><span><b>${esc(name)}</b>${sizeTxt ? ' · ' + sizeTxt : ''}</span><span>${status}</span></div>`;
+  list.innerHTML = d.documents.map(x => line(x.original_name, fmtBytes(x.size), `${esc(x.category)} ✓`)).join('');
+  let busy = 0;
+  const addFiles = async files => {
+    for (const f of files) {
+      const err = checkLocalFile(f);
+      const el = document.createElement('div');
+      el.innerHTML = line(f.name, fmtBytes(f.size), err ? esc(err) : 'Uploading…', err ? 'bad' : '');
+      list.appendChild(el.firstElementChild);
+      const row = list.lastElementChild;
+      if (err) continue;
+      busy++;
+      try {
+        await sendDocument({ file: f, categoryId: $('#sCat').value, linkToken: token,
+          onProgress: p => { row.lastElementChild.textContent = `Uploading ${Math.round(p * 100)}%`; } });
+        row.lastElementChild.textContent = 'Uploaded ✓';
+      } catch (e) { row.classList.add('bad'); row.lastElementChild.textContent = e.message; }
+      busy--;
+    }
+  };
+  $('#sDrop').onclick = () => $('#sFiles').click();
+  $('#sDrop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#sFiles').click(); } };
+  $('#sFiles').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+  $('#sDrop').ondragover = e => { e.preventDefault(); $('#sDrop').classList.add('over'); };
+  $('#sDrop').ondragleave = () => $('#sDrop').classList.remove('over');
+  $('#sDrop').ondrop = e => { e.preventDefault(); $('#sDrop').classList.remove('over'); addFiles([...e.dataTransfer.files]); };
+
+  $('#sGo').onclick = async () => {
+    const g = id => $(`#${id}`).value.trim();
+    const loc = picker.value();
+    const data = { owner: g('fOwner'), operator: g('fOperator'), phone: g('fPhone'), alt_phone: g('fAlt'), email: g('fEmail'), id_number: g('fId'), ...loc };
+    $$('.input.bad').forEach(i => i.classList.remove('bad'));
+    const bad = (id, msg) => { $(`#${id}`).classList.add('bad'); $(`#${id}`).scrollIntoView({ block: 'center' }); $('#sErr').innerHTML = `<div class="error-box">${esc(msg)}</div>`; };
+    if (!data.phone) return bad('fPhone', 'Please enter a phone number.');
+    if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) return bad('fEmail', 'Email address is not valid.');
+    if (data.lat == null) return bad('locCoords', 'Please set the shop location: tap "Use my current location", search, or tap the map.');
+    if (busy) return toast('Please wait for the uploads to finish.', true);
+    $('#sGo').disabled = true; $('#sGo').textContent = 'Sending…';
+    try {
+      await api('/api/link/submit', { method: 'POST', headers: H, json: data });
+      picker.destroy();
+      app.innerHTML = shell(`<div class="card sub-card sub-end"><span class="sub-big">${I.folder}</span><h1>Thank you!</h1><p class="muted">Your details for ${esc(ag.name)} were sent. You can close this page.</p></div>`);
+      window.scrollTo(0, 0);
+    } catch (e) {
+      $('#sGo').disabled = false; $('#sGo').textContent = 'Submit details';
+      $('#sErr').innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
+    }
+  };
 }
 
 // ---------- upload (new document or new version) ----------
@@ -686,8 +829,8 @@ function openModal(title, body, foot, { wide = false } = {}) {
 }
 function closeModal() {
   const m = $('#modal'); if (!m) return;
+  m.remove(); // remove first so a cleanup that re-renders cannot loop back here
   (m._cleanup || []).forEach(fn => fn());
-  m.remove();
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal')) closeModal(); });
 
@@ -698,7 +841,7 @@ function locationPickerHtml(p = 'loc') {
     <div class="loc-search"><label class="search-field" style="height:40px">${I.search}<span class="sr">Search a place</span>
       <input id="${p}Q" type="search" placeholder="Search the shop or a nearby place, e.g. Tumaini Supermarket Rongai" autocomplete="off"></label>
       <div class="loc-results" id="${p}R" role="listbox"></div></div>
-    <button class="btn" type="button" id="${p}Gps">${I.gps}Use my current location</button>
+    <button class="btn" type="button" id="${p}Gps">${I.pin}Use my current location</button>
   </div>
   <div class="loc-note" id="${p}Note">Standing at the shop? Use your phone's GPS. Or search, or click the map to drop the pin.</div>
   <div class="loc-map" id="${p}Map"></div>
@@ -790,7 +933,7 @@ function mountLocationPicker(root, initial = {}, p = 'loc') {
     if (!navigator.geolocation) return note('This device cannot share its location.', 'err');
     if (!window.isSecureContext) return note('Location only works on a secure (https) address.', 'err');
     stopGps(); best = null;
-    gpsBtn.disabled = true; gpsBtn.innerHTML = `${I.gps}Locating…`;
+    gpsBtn.disabled = true; gpsBtn.innerHTML = `${I.pin}Locating…`;
     note('Finding your location… allow location access if your browser asks.');
     watchId = navigator.geolocation.watchPosition(pos => {
       if (!best || pos.coords.accuracy < best.coords.accuracy) {
@@ -1000,8 +1143,9 @@ async function viewDocuments(view, params) {
 }
 
 // ---------- start ----------
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => { if (!location.pathname.startsWith('/s')) route(); });
 (async function start() {
+  if (location.pathname === '/s' || location.pathname === '/s/') return renderSubmit();
   try { state.config = await api('/api/config'); } catch { /* keep defaults */ }
   if (state.config.setupNeeded && state.config.setupEnabled) return renderSetup();
   try { state.me = await api('/api/me'); } catch { return; }

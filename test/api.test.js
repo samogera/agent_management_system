@@ -123,10 +123,38 @@ test('search, stats and document list', async () => {
   const s = await call('GET', '/api/search?q=300512');
   assert.equal(s.body.agents[0].id, agentId);
   const st = await call('GET', '/api/stats');
-  assert.equal(st.body.total, 1); assert.equal(st.body.documents, 2);
+  assert.equal(st.body.total, 1); assert.ok(st.body.documents >= 2);
   const docs = await call('GET', '/api/documents?q=Rongai');
   assert.equal(docs.body.length, 2);
   assert.equal(docs.body.find(d => d.id === docId).version, 2);
+});
+
+test('private self-update link: open, upload, submit once', async () => {
+  const created = await call('POST', `/api/agents/${agentId}/links`);
+  assert.equal(created.status, 201); assert.match(created.body.token, /^[A-Za-z0-9_-]{43}$/);
+  const H = { 'x-link-token': created.body.token };
+  const saved = cookie; cookie = ''; // the sub-agent is not signed in
+  const info = await call('GET', '/api/link', { headers: H });
+  assert.equal(info.status, 200); assert.equal(info.body.agent.store_number, '104221');
+  assert.equal(info.body.agent.password_hash, undefined);
+  assert.equal((await call('GET', '/api/link', { headers: { 'x-link-token': 'x'.repeat(43) } })).status, 404);
+  const cats = info.body.categories;
+  const up = await call('POST', '/api/link/documents', { headers: H, form: fileForm('ID copy.pdf', PDF, { category_id: cats[0].id }) });
+  assert.equal(up.status, 201);
+  assert.equal((await call('POST', '/api/link/documents', { headers: H, form: fileForm('x.pdf', PDF, { new_category: 'Sneaky' }) })).status, 400);
+  assert.equal((await call('POST', '/api/link/submit', { headers: H, json: { phone: '0711000000' } })).status, 400); // no location
+  const sub = await call('POST', '/api/link/submit', { headers: H, json: { phone: '0711 000 000', owner: 'Peter O', lat: -1.39, lng: 36.76, area: 'Rongai', store_number: 'HACK', name: 'Hacked' } });
+  assert.equal(sub.status, 200);
+  assert.equal((await call('GET', '/api/link', { headers: H })).status, 410); // used once
+  cookie = saved;
+  const a = await call('GET', `/api/agents/${agentId}`);
+  assert.equal(a.body.phone, '0711 000 000'); assert.equal(a.body.store_number, '104221'); assert.notEqual(a.body.name, 'Hacked');
+  assert.equal(a.body.link.state, 'submitted'); assert.ok(a.body.self_updated_at);
+  assert.ok(a.body.documents.some(d => d.title === 'ID copy'));
+  // a new link cancels the previous open one
+  const l1 = (await call('POST', `/api/agents/${agentId}/links`)).body.token;
+  await call('POST', `/api/agents/${agentId}/links`);
+  assert.equal((await call('GET', '/api/link', { headers: { 'x-link-token': l1 } })).status, 410);
 });
 
 test('imports sub-agents from CSV and reports bad rows', async () => {

@@ -230,7 +230,9 @@ route('POST', '/api/agents', async (req, res) => send(res, 201, await createAgen
 route('GET', '/api/agents/:id', async (req, res, { params }) => {
   const agent = await repo.agentById(Number(params.id));
   if (!agent) throw new HttpError(404, 'Sub-agent not found.');
-  send(res, 200, { ...agent, documents: await repo.listDocuments({ agentId: agent.id }) });
+  const [documents, link, submitted] = await Promise.all([
+    repo.listDocuments({ agentId: agent.id }), repo.latestLink(agent.id), repo.lastSubmission(agent.id)]);
+  send(res, 200, { ...agent, documents, link: link ? linkStatus(link) : null, self_updated_at: submitted ? submitted.submitted_at : null });
 });
 
 route('PATCH', '/api/agents/:id', async (req, res, { params }) => {
@@ -311,7 +313,9 @@ route('POST', '/api/uploads/token', async (req, res) => {
   if (storage.mode !== 'direct') throw new HttpError(400, 'Direct uploads are not enabled.');
   const body = await readJson(req);
   // Blob's "upload completed" callback carries no cookie; it is signed and handled by the library.
-  if (body.type !== 'blob.upload-completed' && !(await auth.currentUser(req))) throw new HttpError(401, 'Please sign in.');
+  if (body.type !== 'blob.upload-completed' && !(await auth.currentUser(req)) && !(await linkFromReq(req).catch(() => null))) {
+    throw new HttpError(401, 'Please sign in.');
+  }
   const { handleUpload } = require('@vercel/blob/client');
   try {
     const out = await handleUpload({
@@ -364,6 +368,91 @@ route('POST', '/api/documents/:id/versions/confirm', async (req, res, { params, 
   });
   send(res, 201, await documentDetail(id));
 });
+
+
+// ---------- private self-update links for sub-agents ----------
+// The admin creates a link; the sub-agent opens /s#<key> on their phone, confirms contact
+// details, sets the exact location by GPS, uploads documents and submits. One use, 14 days.
+const LINK_DAYS = 14;
+const hashToken = t => crypto.createHash('sha256').update(String(t)).digest('hex');
+const linkStatus = l => ({
+  id: l.id, created_at: l.created_at, expires_at: Number(l.expires_at), submitted_at: l.submitted_at,
+  state: l.submitted_at ? 'submitted' : Number(l.revoked) ? 'cancelled' : Number(l.expires_at) < Date.now() ? 'expired' : 'open',
+});
+
+async function linkFromReq(req) {
+  const token = String(req.headers['x-link-token'] || '');
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new HttpError(404, 'This link is not valid. Please ask for a new one.');
+  const link = await repo.linkByHash(hashToken(token));
+  if (!link) throw new HttpError(404, 'This link is not valid. Please ask for a new one.');
+  const st = linkStatus(link).state;
+  if (st === 'submitted') throw new HttpError(410, 'These details have already been sent. Thank you! Ask for a new link if something needs changing.', { state: st });
+  if (st === 'cancelled') throw new HttpError(410, 'This link was replaced or cancelled. Please ask for a new one.', { state: st });
+  if (st === 'expired') throw new HttpError(410, 'This link has expired. Please ask for a new one.', { state: st });
+  const agent = await repo.agentById(link.sub_agent_id);
+  if (!agent) throw new HttpError(404, 'This link is not valid.');
+  return { link, agent };
+}
+
+route('POST', '/api/agents/:id/links', async (req, res, { params, user }) => {
+  const agent = await repo.agentById(Number(params.id));
+  if (!agent) throw new HttpError(404, 'Sub-agent not found.');
+  const token = crypto.randomBytes(32).toString('base64url');
+  const l = await repo.createLink(agent.id, hashToken(token), Date.now() + LINK_DAYS * 864e5, user.id);
+  send(res, 201, { token, link: linkStatus({ ...l, submitted_at: null, revoked: 0 }) });
+});
+
+route('POST', '/api/agents/:id/links/cancel', async (req, res, { params }) => {
+  await repo.revokeLinks(Number(params.id));
+  send(res, 200, { ok: true });
+});
+
+const LINK_FIELDS = ['owner', 'operator', 'phone', 'alt_phone', 'email', 'id_number', 'area', 'county', 'landmark', 'lat', 'lng'];
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => k in o).map(k => [k, o[k]]));
+
+route('GET', '/api/link', async (req, res) => {
+  const { link, agent } = await linkFromReq(req);
+  const docs = (await repo.listDocuments({ agentId: agent.id })).filter(d => d.created_at >= link.created_at || d.updated_at >= link.created_at);
+  send(res, 200, {
+    agent: { name: agent.name, store_number: agent.store_number, agent_number: agent.agent_number, ...pick(agent, LINK_FIELDS) },
+    categories: (await repo.categories()).map(c => ({ id: c.id, name: c.name })),
+    documents: docs.map(d => ({ id: d.id, title: d.title, category: d.category, original_name: d.original_name, size: d.size })),
+    expires_at: Number(link.expires_at), uploadMode: storage.mode,
+  });
+}, { public: true });
+
+route('POST', '/api/link/documents', async (req, res) => {
+  const { agent } = await linkFromReq(req);
+  const form = await readForm(req, UPLOAD_LIMIT);
+  await guardUpload(async () => {
+    const category = categoryFrom(k => (k === 'new_category' ? '' : form.get(k))); // existing categories only
+    const file = await fileFromForm(form);
+    return saveRecord(file.stored, () => repo.createDocument({ agentId: agent.id, category, title: file.name.replace(/\.[^.]+$/, ''), file, userId: null }));
+  });
+  send(res, 201, { ok: true });
+}, { public: true });
+
+route('POST', '/api/link/documents/confirm', async (req, res) => {
+  if (storage.mode !== 'direct') throw new HttpError(400, 'Direct uploads are not enabled.');
+  const { agent } = await linkFromReq(req);
+  const input = await readJson(req);
+  await guardUpload(async () => {
+    const category = categoryFrom(k => (k === 'new_category' ? '' : input[k])); // existing categories only
+    const file = await confirmedFile(input);
+    return saveRecord(file.stored, () => repo.createDocument({ agentId: agent.id, category, title: file.name.replace(/\.[^.]+$/, ''), file, userId: null }));
+  });
+  send(res, 201, { ok: true });
+}, { public: true });
+
+route('POST', '/api/link/submit', async (req, res) => {
+  const { link, agent } = await linkFromReq(req);
+  const input = pick(await readJson(req), LINK_FIELDS);
+  const fields = cleanAgent(input, { partial: true });
+  if (!fields.phone) throw new HttpError(400, 'Phone number is required.', { field: 'phone' });
+  if (fields.lat == null || fields.lng == null) throw new HttpError(400, 'Please set the shop location on the map.', { field: 'coords' });
+  await repo.submitLink(link.id, agent.id, fields);
+  send(res, 200, { ok: true });
+}, { public: true });
 
 route('GET', '/api/files/:id', async (req, res, { params, url }) => {
   const v = await repo.versionById(Number(params.id));

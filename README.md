@@ -11,6 +11,8 @@ A simple admin system for managing M-Pesa sub-agents: their store and agent numb
 - **Add / edit:** store number and agent number are required and must be unique (checked as you type). Location can come from the phone's GPS, a place search, or clicking or dragging the pin on the map.
 - **Documents:** every document across all sub-agents, by category, with search. Only **Agreements** exists at first; add new categories at any time.
 
+- **Private self-update links:** on a profile, *Create private link* gives a one-time link (14 days) to send by WhatsApp or SMS. The sub-agent opens it on their phone (no account), confirms contact details, sets the exact shop location by GPS, uploads documents and taps Submit. The profile updates and shows *Updated by the sub-agent*. They cannot change the shop name, store number or agent number. Only a fingerprint of each link's key is stored, so a link is shown once; create a new one any time (it cancels the old one).
+
 ### Rules the system enforces
 
 - Store number and agent number are **required, unique, and can never be changed**. The database itself refuses a change, so names, owners and phones can change while files stay with the right store.

@@ -34,6 +34,20 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.015em; }
 .num { font-variant-numeric: tabular-nums; }
 .boot { display: grid; place-items: center; height: 100vh; color: var(--muted); }
 
+/* ---------- icons (PNG masks: they take the text colour) ---------- */
+.ico { display: inline-block; width: 18px; height: 18px; flex: none; background: currentColor;
+  -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
+.ico-home { --m: url(/icons/home.png); }
+.ico-pin { --m: url(/icons/pin.png); }
+.ico-map { --m: url(/icons/map.png); }
+.ico-folder { --m: url(/icons/folder.png); }
+.nav a .ico { color: var(--muted); }
+.nav a.active .ico { color: #fff; }
+.btn .ico, .stat .label .ico, .p-loc .ico { width: 16px; height: 16px; }
+.seg .ico { width: 15px; height: 15px; }
+.action .ic .ico { width: 24px; height: 24px; }
+.sp-icon .ico { width: 16px; height: 16px; }
+
 /* ---------- layout ---------- */
 .shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
@@ -342,6 +356,29 @@ table.list tr.clickable:hover td { background: #fafafc; }
 .login { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
 .login .card { width: min(380px, 100%); padding: 30px; display: flex; flex-direction: column; gap: 14px; }
 .login h1 { font-size: 24px; font-weight: 600; }
+
+/* ---------- self-update link ---------- */
+.self-badge { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 4px 10px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); font-size: 12px; font-weight: 500; }
+.self-badge .ico { width: 14px; height: 14px; }
+.link-state { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 8px 10px; border-radius: 10px; background: #f5f5f7; color: var(--ink-2); }
+.link-state.open { background: var(--amber-soft); color: var(--amber); }
+.link-state.done { background: var(--green-soft); color: var(--green); }
+.link-state .ico { width: 15px; height: 15px; }
+.sub-page { max-width: 640px; margin: 0 auto; padding: 18px 14px 20px; display: flex; flex-direction: column; gap: 14px; }
+.sub-brand { font-size: 13px; font-weight: 600; color: var(--muted); text-align: center; padding: 4px 0 2px; }
+.sub-card { padding: 20px; }
+.sub-card.form-section { padding: 20px; }
+.sub-card h1 { font-size: 24px; font-weight: 600; }
+.sub-card h2 { display: flex; align-items: center; gap: 10px; }
+.sub-card h2 .ico { width: 18px; height: 18px; color: var(--muted); }
+.sub-head { display: flex; gap: 14px; align-items: flex-start; }
+.sub-icon { width: 48px; height: 48px; border-radius: 14px; background: #f2f2f5; display: grid; place-items: center; flex: none; }
+.sub-icon .ico { width: 26px; height: 26px; }
+.sub-step { width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 13px; display: grid; place-items: center; flex: none; }
+.sub-submit { height: 50px; font-size: 16px; border-radius: 14px; }
+.sub-end { text-align: center; padding: 40px 24px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.sub-big { width: 84px; height: 84px; border-radius: 24px; background: #f2f2f5; display: grid; place-items: center; }
+.sub-big .ico { width: 46px; height: 46px; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1100px) {
