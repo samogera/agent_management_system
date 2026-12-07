@@ -157,6 +157,22 @@ test('private self-update link: open, upload, submit once', async () => {
   assert.equal((await call('GET', '/api/link', { headers: { 'x-link-token': l1 } })).status, 410);
 });
 
+test('alerts show link submissions until marked seen; stats report storage', async () => {
+  const al = await call('GET', '/api/alerts');
+  assert.equal(al.status, 200);
+  assert.ok(al.body.unread >= 1);
+  const item = al.body.items.find(i => i.type === 'submission');
+  assert.ok(item); assert.equal(item.agent_id, agentId); assert.equal(item.unread, true);
+  assert.equal((await call('POST', '/api/alerts/seen')).status, 200);
+  const after = await call('GET', '/api/alerts');
+  assert.equal(after.body.unread, 0);
+  assert.equal(after.body.items[0].unread, false);
+  const st = await call('GET', '/api/stats');
+  assert.ok(st.body.storage.limit > 0); assert.ok(st.body.storage.bytes > 0);
+  assert.ok(['ok', 'warning', 'critical'].includes(st.body.storage.level));
+  assert.ok(st.body.todo);
+});
+
 test('imports sub-agents from CSV and reports bad rows', async () => {
   const csv = 'Store No,Agent No,Name,Phone,Latitude,Longitude\n200001,400001,"Nyali Pay Point, Mombasa",0722000000,-4.04,39.67\n104221,400002,Duplicate store,,,\n200003,400003,,,,\n';
   const r = await call('POST', '/api/import', { form: fileForm('agents.csv', Buffer.from(csv)) });

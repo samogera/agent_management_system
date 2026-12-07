@@ -9,7 +9,7 @@ const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = se
 const MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED = ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx', 'xls', 'xlsx'];
 const extOf = name => (String(name).split('.').pop() || '').toLowerCase();
-const fmtBytes = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B';
+const fmtBytes = b => b >= 1048576000 ? +(b / 1073741824).toFixed(2) + ' GB' : b >= 1048576 ? +(b / 1048576).toFixed(1) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B';
 const parseDate = s => new Date(String(s).replace(' ', 'T') + (String(s).includes('Z') ? '' : 'Z'));
 const fmtDate = s => {
   const d = parseDate(s); const now = new Date();
@@ -42,6 +42,7 @@ const I = {
   phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>',
   doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>',
   gps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
   menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/></svg>',
   zoom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg>',
@@ -231,13 +232,28 @@ function renderShell() {
           </label>
           <div class="search-pop" id="spotPop" role="listbox"></div>
         </div>
+        <div class="bell-wrap">
+          <button class="icon-btn bell" id="bellBtn" aria-label="Alerts" aria-haspopup="true" aria-expanded="false">${I.bell}<span class="bell-count" id="bellCount" hidden>0</span></button>
+          <div class="bell-pop" id="bellPop" hidden>
+            <div class="bell-head"><b>Alerts</b><button class="link-btn" id="bellSeen">Mark all seen</button></div>
+            <div id="bellList"></div>
+          </div>
+        </div>
       </header>
       <main class="view" id="view"></main>
     </div>
   </div>`;
-  $('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); state.me = null; invalidate(); renderLogin(); };
+  $('#logout').onclick = async () => { clearInterval(state.alertTimer); await api('/api/logout', { method: 'POST' }).catch(() => {}); state.me = null; invalidate(); renderLogin(); };
   $('#menuBtn').onclick = () => $('.shell').classList.toggle('nav-open');
   setupSpotlight();
+  const bellPop = $('#bellPop'), bellBtn = $('#bellBtn');
+  bellBtn.onclick = e => { e.stopPropagation(); bellPop.hidden = !bellPop.hidden; bellBtn.setAttribute('aria-expanded', !bellPop.hidden); if (!bellPop.hidden) refreshAlerts(); };
+  bellPop.addEventListener('click', e => { if (e.target.closest('a')) bellPop.hidden = true; });
+  document.addEventListener('click', e => { if (!e.target.closest('.bell-wrap')) bellPop.hidden = true; });
+  $('#bellSeen').onclick = async () => { await api('/api/alerts/seen', { method: 'POST' }); await refreshAlerts(); if (!location.hash || location.hash === '#/') route(); };
+  refreshAlerts();
+  clearInterval(state.alertTimer);
+  state.alertTimer = setInterval(() => refreshAlerts({ notify: true }), 60000);
   getAgents().then(a => { $('#navCount').textContent = a.length; }).catch(() => {});
 }
 
@@ -282,36 +298,133 @@ document.addEventListener('keydown', e => {
 
 // ---------- Home dashboard ----------
 async function viewHome(view) {
-  const s = await api('/api/stats');
+  const [s, al] = await Promise.all([api('/api/stats'), api('/api/alerts')]);
   const by = Object.fromEntries(s.byStatus.map(x => [x.status, x.n]));
-  const pct = n => s.total ? (n / s.total * 100) : 0;
+  const active = by.Active || 0;
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const maxArea = Math.max(1, ...s.byArea.map(a => a.n));
+  const first = (state.me.name || '').split(' ')[0];
+  const st = s.storage; const left = Math.max(0, 100 - st.pct);
+  const t = s.todo;
+  const unread = al.items.filter(i => i.unread);
+  const weekAgo = Date.now() - 7 * 864e5;
+  const newThisWeek = s.recentAgents.filter(a => parseDate(a.created_at) > weekAgo).length;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  // One-paragraph summary, written from the data
+  const parts = [];
+  if (unread.length) parts.push(`${plural(unread.length, 'sub-agent')} sent new details`);
+  if (t.openLinks.length) parts.push(`${plural(t.openLinks.length, 'private link')} still waiting`);
+  if (t.noLocationCount) parts.push(`${plural(t.noLocationCount, 'sub-agent')} without a map pin`);
+  if (t.noAgreementCount) parts.push(`${t.noAgreementCount} missing an agreement`);
+  const summary = parts.length
+    ? `${parts.length} thing${parts.length === 1 ? '' : 's'} need${parts.length === 1 ? 's' : ''} you today: ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`
+    : 'Everything is up to date. No new submissions, every sub-agent is on the map and has an agreement.';
+
+  const tasks = [
+    ...t.noLocation.map(a => ({ title: `Get the exact location of ${a.name}`, sub: `Store ${a.store_number} · no map pin yet`, tag: ['Location', 'amber'], href: `#/agents/${a.id}`, btn: 'Send link' })),
+    ...t.noAgreement.map(a => ({ title: `Upload the agreement for ${a.name}`, sub: `Store ${a.store_number}${a.area ? ' · ' + a.area : ''}`, tag: ['Document', 'violet'], href: `#/agents/${a.id}`, btn: 'Open' })),
+    ...t.openLinks.slice(0, 3).map(l => ({ title: `Waiting for ${l.name}`, sub: `Link sent ${fmtDate(l.created_at)} · open until ${new Date(Number(l.expires_at)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`, tag: ['Waiting', 'blue'], href: `#/agents/${l.id}`, btn: 'View' })),
+  ].slice(0, 6);
+  const totalTasks = t.noLocationCount + t.noAgreementCount + t.openLinks.length;
+
+  const storageLine = (label, used, limit, pct, color) => `
+    <div class="meter"><div class="meter-top"><span>${label}</span><span class="num"><b>${fmtBytes(used)}</b> of ${fmtBytes(limit)}</span></div>
+    <div class="meter-bar"><span style="width:${Math.max(1, pct).toFixed(1)}%;background:${pct >= 90 ? '#e5484d' : pct >= 75 ? '#f5a524' : color}"></span></div></div>`;
+
   view.innerHTML = `
-  <div class="hello"><h1>${greet}${state.me.name ? ', ' + esc(state.me.name.split(' ')[0]) : ''}</h1>
-    <p>${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p></div>
-  <div class="stats">
-    <a class="card stat" href="#/agents?view=list"><div class="label">${I.users}Sub-agents</div><div class="value num">${s.total}</div>
-      <div class="bar" aria-hidden="true"><span style="width:${pct(by.Active || 0)}%;background:#34c759"></span><span style="width:${pct(by.Suspended || 0)}%;background:#ff9f0a"></span><span style="width:${pct(by.Closed || 0)}%;background:#c7c7cc"></span></div>
-      <div class="sub">${by.Active || 0} active · ${by.Suspended || 0} suspended · ${by.Closed || 0} closed</div></a>
-    <a class="card stat" href="#/agents"><div class="label">${I.map}Areas covered</div><div class="value num">${s.areas}</div><div class="sub">${s.withoutLocation ? `${s.withoutLocation} without a map pin` : 'All sub-agents are on the map'}</div></a>
-    <a class="card stat" href="#/documents"><div class="label">${I.doc}Documents</div><div class="value num">${s.documents}</div><div class="sub">${fmtBytes(s.bytes)} stored</div></a>
-    <a class="card stat" href="#/agents?view=list&status=Suspended"><div class="label">${I.lock}Suspended</div><div class="value num">${by.Suspended || 0}</div><div class="sub">Tap to see who</div></a>
-  </div>
-  <div class="actions">
-    <a class="card action" href="#/agents/new"><span class="ic" style="background:#1d1d1f;color:#fff">${I.plus}</span><span><div class="t">Add sub-agent</div><div class="s">Store no., agent no., contact, location</div></span></a>
-    <a class="card action" href="#/agents"><span class="ic" style="background:#e8f0fd;color:#0a66d8">${I.map}</span><span><div class="t">Open map</div><div class="s">See every sub-agent across Kenya</div></span></a>
-    <a class="card action" href="#/documents"><span class="ic" style="background:#fdf2e0;color:#b45309">${I.folder}</span><span><div class="t">Documents</div><div class="s">Agreements and other files</div></span></a>
-  </div>
-  <div class="two">
-    <section class="card card-pad"><h2 style="margin-bottom:10px">Sub-agents by area</h2>
-      ${s.byArea.length ? s.byArea.map(a => `<div class="area-row"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(a.area)}</span><span class="track"><span style="width:${a.n / maxArea * 100}%"></span></span><span class="num" style="text-align:right">${a.n}</span></div>`).join('') : '<div class="empty">No sub-agents yet</div>'}
-    </section>
-    <section class="card card-pad"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2>Recently added</h2><a href="#/agents?view=list">See all</a></div>
-      ${s.recentAgents.length ? s.recentAgents.map(a => `<a class="list-item" href="#/agents/${a.id}"><span class="grow"><div class="t">${esc(a.name)}</div><div class="s num">Store ${esc(a.store_number)} · Agent ${esc(a.agent_number)}${a.area ? ' · ' + esc(a.area) : ''}</div></span><span class="pill ${esc(a.status)}">${esc(a.status)}</span></a>`).join('') : `<div class="empty">No sub-agents yet. <a href="#/agents/new">Add the first one</a></div>`}
-    </section>
+  <div class="dash">
+    <div class="dash-hello"><div class="date">${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+      <h1>${greet}${first ? ', ' + esc(first) : ''}</h1></div>
+
+    <div class="dash-row r1">
+      <section class="card brief">
+        <div class="brief-head"><span class="brief-dot">${I.home}</span><div><div class="brief-name">Today</div><div class="muted" style="font-size:12px">Summary · ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</div></div>
+          <a class="pill-btn" href="#/agents/new">${I.plus}Add sub-agent</a></div>
+        <p class="brief-text">${esc(summary)}</p>
+        <div class="brief-chips">
+          <a class="chip-btn" href="#/agents">${I.map}Open map</a>
+          <a class="chip-btn" href="#/agents?view=list">${I.list}All sub-agents</a>
+          <a class="chip-btn" href="#/documents">${I.folder}Documents</a>
+        </div>
+        <div class="cover">
+          ${[['On the map', s.total - t.noLocationCount, '#0a84ff'], ['Agreement on file', s.total - t.noAgreementCount, '#8b5cf6'], ['Active', active, '#34c759']].map(([l, n, c]) => {
+            const pc = s.total ? Math.round(n / s.total * 100) : 0;
+            return `<div class="cover-item"><div class="cover-top"><span>${l}</span><b>${pc}%</b></div><div class="meter-bar"><span style="width:${Math.max(1, pc)}%;background:${c}"></span></div><div class="s">${n} of ${s.total}</div></div>`; }).join('')}
+        </div>
+      </section>
+      <section class="card attention">
+        <div class="att-head"><h2>New submissions <span class="count-badge">${unread.length}</span></h2>${unread.length ? '<button class="link-btn" id="markRead">Mark all seen</button>' : ''}</div>
+        ${unread.length ? unread.slice(0, 2).map(i => `
+          <div class="att-item">
+            <div class="row" style="gap:10px;flex-wrap:nowrap"><span class="att-ic">${I.folder}</span><div style="min-width:0"><div class="t">${esc(i.agent_name)}</div><div class="s">Store ${esc(i.store_number)} · sent ${esc(fmtDate(i.at))}</div></div></div>
+            <div class="att-note">Updated contact details and location${i.docs ? ` · ${plural(i.docs, 'document')}` : ''}</div>
+            <div class="row"><a class="btn primary small" style="flex:1" href="#/agents/${i.agent_id}">Review</a></div>
+          </div>`).join('') + (unread.length > 2 ? `<div class="muted" style="font-size:12px;padding-top:8px">+${unread.length - 2} more in the bell above</div>` : '')
+        : `<div class="att-empty"><span class="att-ic big">${I.folder}</span><div class="t">You're all caught up</div><div class="s">When a sub-agent submits their private link, it shows up here.</div></div>`}
+      </section>
+    </div>
+
+    <div class="dash-row r2">
+      <a class="tile green" href="#/agents?view=list">
+        <div class="tile-top"><span class="tile-tag">Sub-agents</span><span class="tile-go">↗</span></div>
+        <div class="big-num">${s.total}</div>
+        <div class="tile-foot"><span class="tile-pill">${active} active</span><span>${newThisWeek ? `+${newThisWeek} this week` : `${s.areas} areas`}</span></div>
+        <div class="ticks"></div>
+      </a>
+      <a class="tile ${st.level === 'ok' ? 'orange' : 'red'}" href="#/documents">
+        <div class="tile-top"><span class="tile-tag">Storage left</span><span class="tile-go">↗</span></div>
+        <div class="big-num">${Math.floor(left)}<small>%</small></div>
+        <div class="tile-foot"><span class="tile-pill">${st.level === 'ok' ? 'Healthy' : st.level === 'warning' ? 'Running low' : 'Almost full'}</span><span>${fmtBytes(Math.max(0, st.limit - st.bytes))} free</span></div>
+        <div class="ticks"></div>
+      </a>
+      <section class="card storage">
+        <div class="att-head"><h2>Documents &amp; storage</h2><a class="link-btn" href="#/documents">Open</a></div>
+        ${storageLine('Documents', st.bytes, st.limit, st.pct, '#4b8df8')}
+        ${storageLine('Database', st.dbBytes, st.dbLimit, st.dbPct, '#9b87f5')}
+        <div class="storage-foot">
+          <div><div class="num big2">${s.documents}</div><div class="muted">documents</div></div>
+          <div><div class="num big2">${s.areas}</div><div class="muted">areas</div></div>
+          <div><div class="num big2">${s.withoutLocation}</div><div class="muted">without pin</div></div>
+        </div>
+        ${st.level !== 'ok' ? `<div class="warn-box">${st.level === 'critical' ? 'Storage is almost full.' : 'Storage is filling up.'} The free plan stops uploads for 30 days if the limit is passed. Delete old versions or upgrade the plan.</div>` : ''}
+      </section>
+    </div>
+
+    <div class="dash-row r3">
+      <section class="card todo">
+        <div class="att-head"><div><h2>To do</h2><div class="muted" style="font-size:12px">${totalTasks ? `${totalTasks} open · picked from your sub-agents` : 'Nothing to do'}</div></div><a class="chip-btn" href="#/agents?view=list">See all</a></div>
+        ${tasks.length ? tasks.map(x => `<div class="todo-row"><span class="todo-box" aria-hidden="true"></span><a class="grow" href="${x.href}"><div class="t">${esc(x.title)}</div><div class="s">${esc(x.sub)}</div></a><span class="tag ${x.tag[1]}">${x.tag[0]}</span><a class="btn small ${x.btn === 'Send link' ? 'primary' : ''}" href="${x.href}">${x.btn}</a></div>`).join('')
+        : '<div class="att-empty"><div class="t">All done</div><div class="s">Every sub-agent has a map pin and an agreement.</div></div>'}
+      </section>
+      <section class="card recent">
+        <div class="att-head"><div><h2>Recently added</h2><div class="muted" style="font-size:12px">${s.total} sub-agents in total</div></div><a class="chip-btn" href="#/agents/new">Add</a></div>
+        <div class="mini-cards">
+          ${s.recentAgents.slice(0, 3).map(a => `<a class="mini" href="#/agents/${a.id}"><span class="pill ${esc(a.status)}">${esc(a.status)}</span><div class="t">${esc(a.name)}</div><div class="s">${esc(a.area || 'No area')} · ${esc(fmtDate(a.created_at))}</div></a>`).join('') || '<div class="muted">No sub-agents yet.</div>'}
+        </div>
+      </section>
+    </div>
   </div>`;
+  refreshAlerts();
+  $('#markRead')?.addEventListener('click', async () => { await api('/api/alerts/seen', { method: 'POST' }); refreshAlerts(); route(); });
+}
+
+// ---------- alerts (bell) ----------
+let lastUnread = null;
+async function refreshAlerts({ notify = false } = {}) {
+  let al; try { al = await api('/api/alerts'); } catch { return; }
+  const badge = $('#bellCount'); if (!badge) return;
+  badge.textContent = al.unread; badge.hidden = !al.unread;
+  if (notify && lastUnread !== null && al.unread > lastUnread) {
+    const n = al.items.find(i => i.unread);
+    toast(n ? `${n.agent_name} sent their details` : 'New alert');
+  }
+  lastUnread = al.unread;
+  const st = al.storage;
+  const rows = [];
+  if (st.level !== 'ok') rows.push(`<a class="al-item warn" href="#/documents"><span class="al-ic">${I.folder}</span><span><div class="t">${st.level === 'critical' ? 'Storage almost full' : 'Storage filling up'}</div><div class="s">${Math.round(st.pct)}% of documents space used</div></span></a>`);
+  al.items.slice(0, 12).forEach(i => rows.push(`<a class="al-item${i.unread ? ' unread' : ''}" href="#/agents/${i.agent_id}"><span class="al-ic">${I.pin}</span><span style="min-width:0"><div class="t">${esc(i.agent_name)} sent their details</div><div class="s">Store ${esc(i.store_number)}${i.docs ? ` · ${i.docs} document${i.docs === 1 ? '' : 's'}` : ''} · ${esc(fmtDate(i.at))}</div></span></a>`));
+  $('#bellList').innerHTML = rows.join('') || '<div class="sp-empty">No alerts yet. You will see sub-agent submissions here.</div>';
 }
 
 // ---------- Sub-agents: map + list ----------

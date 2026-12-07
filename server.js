@@ -215,7 +215,26 @@ route('POST', '/api/logout', async (req, res) => {
 }, { public: true });
 
 route('GET', '/api/me', async (req, res, { user }) => send(res, 200, { id: user.id, email: user.email, name: user.name }));
-route('GET', '/api/stats', async (req, res) => send(res, 200, await repo.stats()));
+function storageInfo(bytes, dbBytes) {
+  const limit = config.STORAGE_LIMIT_MB * 1048576, dbLimit = config.DB_LIMIT_MB * 1048576;
+  const pct = Math.min(100, bytes / limit * 100), dbPct = Math.min(100, dbBytes / dbLimit * 100);
+  const worst = Math.max(pct, dbPct);
+  return { bytes, limit, pct, dbBytes, dbLimit, dbPct, level: worst >= 90 ? 'critical' : worst >= 75 ? 'warning' : 'ok' };
+}
+
+route('GET', '/api/stats', async (req, res) => {
+  const [s, todo, dbBytes] = await Promise.all([repo.stats(), repo.todo(), repo.dbBytes()]);
+  send(res, 200, { ...s, todo, storage: storageInfo(s.bytes, dbBytes) });
+});
+
+// Alerts: sub-agent submissions through private links, plus storage warnings.
+route('GET', '/api/alerts', async (req, res, { user }) => {
+  const [subs, seen, s, dbBytes] = await Promise.all([repo.recentSubmissions(), repo.alertsSeenAt(user.id), repo.stats(), repo.dbBytes()]);
+  const storage = storageInfo(s.bytes, dbBytes);
+  const items = subs.map(x => ({ type: 'submission', id: x.id, at: x.submitted_at, agent_id: x.agent_id, agent_name: x.agent_name, store_number: x.store_number, area: x.area, docs: x.docs, unread: !seen || x.submitted_at > seen }));
+  send(res, 200, { unread: items.filter(i => i.unread).length + (storage.level !== 'ok' ? 1 : 0), items, storage });
+});
+route('POST', '/api/alerts/seen', async (req, res, { user }) => { await repo.markAlertsSeen(user.id); send(res, 200, { ok: true }); });
 route('GET', '/api/search', async (req, res, { url }) => {
   const term = str(url.searchParams.get('q'), 80);
   send(res, 200, term ? await repo.search(term) : { agents: [], documents: [] });

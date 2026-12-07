@@ -4,7 +4,8 @@ A simple admin system for managing M-Pesa sub-agents: their store and agent numb
 
 ## What it does
 
-- **Home:** totals (active, suspended, closed), areas covered, documents stored, quick actions, sub-agents by area and recently added.
+- **Home:** a dashboard with a short written summary of what needs you today, coverage bars (on the map, agreement on file, active), new submissions to review, a sub-agents tile, a storage-left tile, document and database storage meters, a to-do list built from your data (missing pins, missing agreements, links still open) and recently added sub-agents.
+- **Alerts:** the bell at the top right shows each private-link submission and a warning when storage passes 75% (and again at 90%). It checks every minute and keeps a count of unseen alerts until you tap *Mark all seen*.
 - **Search:** Spotlight-style search at the top of every page (Ctrl K or ⌘ K). It finds sub-agents by store number, agent number, name, area, phone or owner, and documents by title.
 - **Sub-agents:** a map of Kenya with grouped pins. Click a number to open a floating panel listing the sub-agents in that area; click a pin for a card with numbers, phone and a link to the profile. Switch to **List** for a table with filters, CSV import and export.
 - **Profile:** name, status, location, locked store and agent numbers, contact details, a mini map with directions, and document folders. Click a folder to see its documents, then open, download, upload a new version, or see older versions.
@@ -18,7 +19,7 @@ A simple admin system for managing M-Pesa sub-agents: their store and agent numb
 - Store number and agent number are **required, unique, and can never be changed**. The database itself refuses a change, so names, owners and phones can change while files stay with the right store.
 - Uploads are **5 MB at most** and must be PDF, JPG, PNG, Word or Excel. The file's contents are checked, not only its name.
 - Every new upload of a document is kept as a **new version**; nothing is overwritten.
-- No alerts or deadlines: you update documents whenever you choose.
+- No deadlines: you update documents whenever you choose.
 
 ## Requirements
 
@@ -65,6 +66,8 @@ Open http://127.0.0.1:3000 and sign in. To try it with made-up sub-agents first,
 | `DATA_DIR` | `./data` | Where the database (`app.db`) and uploaded files (`uploads/`) live |
 | `COOKIE_SECURE` | `false` | Set to `true` when served over HTTPS (it should be in production) |
 | `SESSION_DAYS` | `14` | How long a sign-in lasts |
+| `STORAGE_LIMIT_MB` | `1024` | Document storage you have (Vercel Blob Hobby: 1 GB); the storage meter and alerts use it |
+| `DB_LIMIT_MB` | `512` | Database size you have (Neon free: 0.5 GB) |
 
 ## Put it online (small VPS, e.g. Hetzner)
 
