@@ -9,10 +9,13 @@ A simple admin system for managing M-Pesa sub-agents: their store and agent numb
 - **Search:** Spotlight-style search at the top of every page (Ctrl K or ⌘ K). It finds sub-agents by store number, agent number, name, area, phone or owner, and documents by title.
 - **Sub-agents:** a map of Kenya with grouped pins. Click a number to open a floating panel listing the sub-agents in that area; click a pin for a card with numbers, phone and a link to the profile. Switch to **List** for a table with filters, CSV import and export.
 - **Profile:** name, status, location, locked store and agent numbers, contact details, a mini map with directions, and document folders. Click a folder to see its documents, then open, download, upload a new version, or see older versions.
-- **Add / edit:** store number and agent number are required and must be unique (checked as you type). Location can come from the phone's GPS, a place search, or clicking or dragging the pin on the map.
+- **Add a sub-agent:** only the **store number** and **agent number** are needed (unique, checked as you type). The shop name is optional; without one the sub-agent shows as "Store 104029" until they fill it in. Press **Save and send link** to create them and get a private link in one step, or open *Add more details yourself* to type contact details, set the location and upload documents now.
+- **Edit:** change any detail except the two numbers. Location can come from the phone's GPS, a place search, or clicking or dragging the pin on the map.
+- **Delete a sub-agent:** the bin button on their profile. You type the store number to confirm. Their documents and files are deleted too, and the two numbers become free to use again.
+- **Settings:** who is signed in, how many sub-agents and documents there are, storage used, and **Clear all data** (type DELETE to confirm). It deletes every sub-agent, document, file, link and extra folder; your admin account stays.
 - **Documents:** every document across all sub-agents, by category, with search. Only **Agreements** exists at first; add new categories at any time.
 
-- **Private self-update links:** on a profile, *Create private link* gives a one-time link (14 days) to send by WhatsApp or SMS. The sub-agent opens it on their phone (no account), confirms contact details, sets the exact shop location by GPS, uploads documents and taps Submit. The profile updates and shows *Updated by the sub-agent*. They cannot change the shop name, store number or agent number. Only a fingerprint of each link's key is stored, so a link is shown once; create a new one any time (it cancels the old one).
+- **Private self-update links:** on a profile, *Create private link* gives a one-time link (14 days) to send by WhatsApp or SMS. The sub-agent opens it on their phone (no account), fills in the shop name and contact details, sets the exact shop location by GPS, uploads documents and taps Submit. The profile updates and shows *Updated by the sub-agent*. They cannot change the store number or agent number. Only a fingerprint of each link's key is stored, so a link is shown once; create a new one any time (it cancels the old one).
 
 ### Rules the system enforces
 
@@ -20,6 +23,12 @@ A simple admin system for managing M-Pesa sub-agents: their store and agent numb
 - Uploads are **5 MB at most** and must be PDF, JPG, PNG, Word or Excel. The file's contents are checked, not only its name.
 - Every new upload of a document is kept as a **new version**; nothing is overwritten.
 - No deadlines: you update documents whenever you choose.
+
+### A typical day
+
+1. **Add sub-agent** → type the store and agent number → **Save and send link** → send it on WhatsApp or SMS.
+2. The sub-agent stands at the shop, opens the link, fills in the shop name and phone, taps **Use my current location**, adds photos of their documents and taps **Submit**.
+3. The bell shows the submission and Home lists it under *Needs you*. Open the profile to check it.
 
 ## Requirements
 
@@ -149,7 +158,7 @@ lib/sql.js           small adapter over SQLite and Postgres
 lib/auth.js          passwords and sign-in sessions
 lib/files.js         upload checks and storage (disk or private Vercel Blob)
 lib/config.js        settings
-public/              the web app (index.html, app.js, app.css)
+public/              the web app (index.html, app.js, app.css), menu icons and app icon (favicon.svg, apple-touch-icon.png)
 scripts/             create-user, backup, seed-demo, build (bundles the Blob uploader)
 test/api.test.js     automated tests
 ```

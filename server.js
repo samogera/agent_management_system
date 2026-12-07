@@ -118,7 +118,7 @@ async function numberConflicts(store, agent) {
 
 async function createAgent(input) {
   const { store, agent } = cleanNumbers(input);
-  const fields = cleanAgent({ status: 'Active', ...input });
+  const fields = cleanAgent({ status: 'Active', ...input, name: str(input.name, 200) || `Store ${store}` });
   const c = await numberConflicts(store, agent);
   if (c.store_number) throw new HttpError(409, c.store_number, { field: 'store_number' });
   if (c.agent_number) throw new HttpError(409, c.agent_number, { field: 'agent_number' });
@@ -264,6 +264,23 @@ route('PATCH', '/api/agents/:id', async (req, res, { params }) => {
     throw new HttpError(400, 'Store and agent numbers are locked and cannot be changed.');
   }
   send(res, 200, await repo.updateAgent(id, cleanAgent(input, { partial: true })));
+});
+
+async function removeFiles(names) {
+  for (let i = 0; i < names.length; i += 20) await Promise.all(names.slice(i, i + 20).map(n => storage.remove(n)));
+}
+route('DELETE', '/api/agents/:id', async (req, res, { params }) => {
+  const files = await repo.deleteAgent(Number(params.id));
+  if (!files) throw new HttpError(404, 'Sub-agent not found.');
+  await removeFiles(files);
+  send(res, 200, { ok: true, files: files.length });
+});
+route('POST', '/api/admin/clear', async (req, res) => {
+  const input = await readJson(req);
+  if (input.confirm !== 'DELETE') throw new HttpError(400, 'Type DELETE to confirm.');
+  const files = await repo.clearAll();
+  await removeFiles(files);
+  send(res, 200, { ok: true, files: files.length });
 });
 
 route('GET', '/api/categories', async (req, res) => send(res, 200, await repo.categories()));
@@ -426,7 +443,7 @@ route('POST', '/api/agents/:id/links/cancel', async (req, res, { params }) => {
   send(res, 200, { ok: true });
 });
 
-const LINK_FIELDS = ['owner', 'operator', 'phone', 'alt_phone', 'email', 'id_number', 'area', 'county', 'landmark', 'lat', 'lng'];
+const LINK_FIELDS = ['name', 'owner', 'operator', 'phone', 'alt_phone', 'email', 'id_number', 'area', 'county', 'landmark', 'lat', 'lng'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => k in o).map(k => [k, o[k]]));
 
 route('GET', '/api/link', async (req, res) => {

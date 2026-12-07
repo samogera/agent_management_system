@@ -45,6 +45,8 @@ const I = {
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/></svg>',
   menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   zoom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg>',
 };
 
@@ -152,6 +154,7 @@ async function route() {
     else if (parts[0] === 'agents' && parts[1]) await viewAgent(view, Number(parts[1]), params);
     else if (parts[0] === 'agents') await viewAgents(view, params);
     else if (parts[0] === 'documents') await viewDocuments(view, params);
+    else if (parts[0] === 'settings') await viewSettings(view);
     else view.innerHTML = '<div class="empty">Page not found. <a href="#/">Go home</a></div>';
   } catch (e) {
     if (e.status !== 401) view.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
@@ -162,7 +165,7 @@ async function route() {
 function renderLogin() {
   $('#app').innerHTML = `
   <div class="login"><form class="card" id="loginForm" novalidate>
-    <div><h1>Sub-Agent Manager</h1><p class="muted" style="margin:4px 0 0">Sign in to continue</p></div>
+    <div><img class="login-logo" src="/favicon.svg" alt="" width="52" height="52"><h1>Sub-Agent Manager</h1><p class="muted" style="margin:4px 0 0">Sign in to continue</p></div>
     <div class="field"><label for="le">Email</label><input class="input" id="le" type="email" autocomplete="username" required></div>
     <div class="field"><label for="lp">Password</label><input class="input" id="lp" type="password" autocomplete="current-password" required></div>
     <div id="lerr" class="error-box" hidden></div>
@@ -208,11 +211,12 @@ function renderShell() {
   $('#app').innerHTML = `
   <div class="shell">
     <aside class="sidebar" aria-label="Main menu">
-      <div class="brand">Sub-Agent Manager</div>
+      <div class="brand"><img src="/favicon.svg" alt="" width="26" height="26">Sub-Agent Manager</div>
       <nav class="nav">
-        <a href="#/" data-nav="home">${I.home}Home</a>
-        <a href="#/agents" data-nav="agents">${I.map}Sub-agents<span class="count" id="navCount"></span></a>
-        <a href="#/documents" data-nav="documents">${I.folder}Documents</a>
+        <a href="#/" data-nav="home"><span class="nav-ic blue">${I.home}</span>Home</a>
+        <a href="#/agents" data-nav="agents"><span class="nav-ic green">${I.map}</span>Sub-agents<span class="count" id="navCount"></span></a>
+        <a href="#/documents" data-nav="documents"><span class="nav-ic orange">${I.folder}</span>Documents</a>
+        <a href="#/settings" data-nav="settings"><span class="nav-ic grey">${I.gear}</span>Settings</a>
       </nav>
       <a class="btn primary add-btn" href="#/agents/new">${I.plus}Add sub-agent</a>
       <div class="spacer"></div>
@@ -623,7 +627,7 @@ async function viewAgent(view, id, params) {
             <span class="chip" title="Locked: never changes">${I.lock}<span class="muted">Agent no.</span><b class="num">${esc(a.agent_number)}</b></span>
           </div>
         </div>
-        <div class="row" style="align-items:flex-start"><button class="btn" id="editBtn">${I.edit}Edit details</button><button class="btn primary" id="uploadBtn">${I.up}Upload document</button></div>
+        <div class="row" style="align-items:flex-start"><button class="icon-btn danger-ic" id="delBtn" title="Delete sub-agent" aria-label="Delete sub-agent">${I.trash}</button><button class="btn" id="editBtn">${I.edit}Edit details</button><button class="btn primary" id="uploadBtn">${I.up}Upload document</button></div>
       </div>
       <div class="section-title">Folders</div>
       <div class="folders" id="folders"></div>
@@ -701,6 +705,8 @@ async function viewAgent(view, id, params) {
     await api(`/api/agents/${a.id}/links/cancel`, { method: 'POST' }); toast('Link cancelled'); route();
   });
   $('#editBtn').onclick = $('#editBtn2').onclick = () => editAgentModal(a);
+  $('#delBtn').onclick = () => deleteAgentModal(a);
+  if (state.pendingLink === a.id) { state.pendingLink = null; createLinkModal(a); }
   $('#addPin')?.addEventListener('click', e => { e.preventDefault(); editAgentModal(a); });
 
   if (a.lat != null && hasLeaflet()) {
@@ -733,11 +739,12 @@ function intlPhone(p) {
   return '';
 }
 
+const isPlaceholder = a => a.name === `Store ${a.store_number}`;
 async function createLinkModal(a) {
   let r;
   try { r = await api(`/api/agents/${a.id}/links`, { method: 'POST' }); } catch (e) { return toast(e.message, true); }
   const url = `${location.origin}/s#${r.token}`;
-  const msg = `Hello ${a.owner || a.operator || ''}, please update the details for ${a.name} (store ${a.store_number}). Open this private link at your shop, set your exact location, upload your documents and press Submit: ${url}`.replace(/\s+,/, ',');
+  const msg = `Hello ${a.owner || a.operator || ''}, please fill in the details for ${isPlaceholder(a) ? 'your M-Pesa shop' : a.name} (store ${a.store_number}). Open this private link at your shop, set your exact location, upload your documents and press Submit: ${url}`.replace(/\s+,/, ',');
   const phone = intlPhone(a.phone);
   const m = openModal('Private link ready', `
     <p class="muted" style="margin:0">Anyone with this link can update ${esc(a.name)}, so send it only to the sub-agent. It works once and expires in 14 days. It is shown only now; you can always create a new one.</p>
@@ -758,7 +765,7 @@ async function renderSubmit() {
   const token = location.hash.replace(/^#/, '');
   const H = { 'X-Link-Token': token };
   const app = $('#app');
-  const shell = inner => `<div class="sub-page"><div class="sub-brand">Sub-Agent Manager</div>${inner}</div>`;
+  const shell = inner => `<div class="sub-page"><div class="sub-brand"><img src="/favicon.svg" alt="" width="22" height="22">Sub-Agent Manager</div>${inner}</div>`;
   let d;
   try { d = await api('/api/link', { headers: H }); } catch (e) {
     app.innerHTML = shell(`<div class="card sub-card sub-end"><span class="sub-big">${I.home}</span><h1>Link not available</h1><p class="muted">${esc(e.message)}</p></div>`);
@@ -769,11 +776,12 @@ async function renderSubmit() {
   const v = k => esc(ag[k] ?? '');
   app.innerHTML = shell(`
     <div class="card sub-card">
-      <div class="sub-head"><span class="sub-icon">${I.home}</span><div><h1>${esc(ag.name)}</h1>
+      <div class="sub-head"><span class="sub-icon">${I.home}</span><div><h1>${isPlaceholder(ag) ? 'Your M-Pesa shop' : esc(ag.name)}</h1>
         <div class="row" style="margin-top:8px"><span class="chip">${I.lock}<span class="muted">Store</span><b class="num">${esc(ag.store_number)}</b></span><span class="chip">${I.lock}<span class="muted">Agent</span><b class="num">${esc(ag.agent_number)}</b></span></div></div></div>
       <p class="muted" style="margin:14px 0 0">Please check your contact details, set your shop's exact location and upload your documents. Then press <b>Submit</b>.</p>
     </div>
-    <section class="card sub-card form-section"><h2><span class="sub-step">1</span>Contact details</h2>
+    <section class="card sub-card form-section"><h2><span class="sub-step">1</span>Shop and contact details</h2>
+      <div class="field"><label for="fName">Shop name *</label><input class="input" id="fName" maxlength="200" value="${isPlaceholder(ag) ? '' : v('name')}" placeholder="The name of your M-Pesa shop"></div>
       <div class="grid2">
         <div class="field"><label for="fOwner">Owner</label><input class="input" id="fOwner" maxlength="200" value="${v('owner')}" autocomplete="name"></div>
         <div class="field"><label for="fOperator">Operator</label><input class="input" id="fOperator" maxlength="200" value="${v('operator')}"></div>
@@ -825,9 +833,10 @@ async function renderSubmit() {
   $('#sGo').onclick = async () => {
     const g = id => $(`#${id}`).value.trim();
     const loc = picker.value();
-    const data = { owner: g('fOwner'), operator: g('fOperator'), phone: g('fPhone'), alt_phone: g('fAlt'), email: g('fEmail'), id_number: g('fId'), ...loc };
+    const data = { name: g('fName'), owner: g('fOwner'), operator: g('fOperator'), phone: g('fPhone'), alt_phone: g('fAlt'), email: g('fEmail'), id_number: g('fId'), ...loc };
     $$('.input.bad').forEach(i => i.classList.remove('bad'));
     const bad = (id, msg) => { $(`#${id}`).classList.add('bad'); $(`#${id}`).scrollIntoView({ block: 'center' }); $('#sErr').innerHTML = `<div class="error-box">${esc(msg)}</div>`; };
+    if (!data.name) return bad('fName', 'Please enter the shop name.');
     if (!data.phone) return bad('fPhone', 'Please enter a phone number.');
     if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) return bad('fEmail', 'Email address is not valid.');
     if (data.lat == null) return bad('locCoords', 'Please set the shop location: tap "Use my current location", search, or tap the map.');
@@ -836,7 +845,7 @@ async function renderSubmit() {
     try {
       await api('/api/link/submit', { method: 'POST', headers: H, json: data });
       picker.destroy();
-      app.innerHTML = shell(`<div class="card sub-card sub-end"><span class="sub-big">${I.folder}</span><h1>Thank you!</h1><p class="muted">Your details for ${esc(ag.name)} were sent. You can close this page.</p></div>`);
+      app.innerHTML = shell(`<div class="card sub-card sub-end"><span class="sub-big">${I.folder}</span><h1>Thank you!</h1><p class="muted">Your details for ${esc(data.name)} were sent. You can close this page.</p></div>`);
       window.scrollTo(0, 0);
     } catch (e) {
       $('#sGo').disabled = false; $('#sGo').textContent = 'Submit details';
@@ -1059,19 +1068,19 @@ function mountLocationPicker(root, initial = {}, p = 'loc') {
 }
 
 // ---------- add / edit sub-agent ----------
-function agentFieldsHtml(a = {}) {
+function agentFieldsHtml(a = {}, { withName = true } = {}) {
   const v = k => esc(a[k] ?? '');
   return `
   <section class="card form-section"><h2>Details</h2>
     <div class="grid2">
-      <div class="field"><label for="fName">Shop name *</label><input class="input" id="fName" maxlength="200" value="${v('name')}" placeholder="e.g. Kitengela Pay Point"></div>
+      ${withName ? `<div class="field"><label for="fName">Shop name *</label><input class="input" id="fName" maxlength="200" value="${v('name')}" placeholder="e.g. Kitengela Pay Point"></div>` : ''}
       <div class="field"><label for="fStatus">Status</label><select class="input" id="fStatus">${['Active', 'Suspended', 'Closed'].map(s => `<option ${a.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
     </div></section>
   <section class="card form-section"><h2>Contact</h2>
     <div class="grid2">
       <div class="field"><label for="fOwner">Owner</label><input class="input" id="fOwner" maxlength="200" value="${v('owner')}"></div>
       <div class="field"><label for="fOperator">Operator</label><input class="input" id="fOperator" maxlength="200" value="${v('operator')}"></div>
-      <div class="field"><label for="fPhone">Phone *</label><input class="input" id="fPhone" type="tel" maxlength="30" value="${v('phone')}" placeholder="07XX XXX XXX"></div>
+      <div class="field"><label for="fPhone">Phone</label><input class="input" id="fPhone" type="tel" maxlength="30" value="${v('phone')}" placeholder="07XX XXX XXX"></div>
       <div class="field"><label for="fAlt">Alt. phone</label><input class="input" id="fAlt" type="tel" maxlength="30" value="${v('alt_phone')}"></div>
       <div class="field"><label for="fEmail">Email</label><input class="input" id="fEmail" type="email" maxlength="200" value="${v('email')}"></div>
       <div class="field"><label for="fId">ID number</label><input class="input" id="fId" maxlength="40" value="${v('id_number')}"></div>
@@ -1089,32 +1098,40 @@ function readAgentFields(root, picker) {
 function validateAgent(root, data) {
   $$('.input.bad', root).forEach(i => i.classList.remove('bad'));
   const bad = (id, msg) => { $(`#${id}`, root).classList.add('bad'); $(`#${id}`, root).focus(); toast(msg, true); return false; };
-  if (!data.name) return bad('fName', 'Shop name is required.');
-  if (!data.phone) return bad('fPhone', 'Phone is required.');
+  if ('name' in data && !data.name && !root.dataset.quick) return bad('fName', 'Shop name is required.');
   if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) return bad('fEmail', 'Email address is not valid.');
   return true;
 }
 
 async function viewAgentForm(view) {
   const cats = await getCategories();
+  view.dataset.quick = '1';
+  state.cleanup.push(() => { delete view.dataset.quick; });
   view.innerHTML = `
-  <div style="max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:16px">
-    <div class="page-head" style="margin:0"><div><h1>Add sub-agent</h1><p>Fields marked * are required. Store and agent numbers are locked once saved.</p></div></div>
-    <section class="card form-section"><h2>Identification</h2>
+  <div class="add-wrap">
+    <div class="page-head" style="margin:0"><div><h1>Add sub-agent</h1><p>Only the store and agent numbers are needed. Send a private link and the sub-agent fills in the rest.</p></div></div>
+    <section class="card form-section"><h2>Store and agent number</h2>
       <div class="grid2">
-        <div class="field"><label for="fStore">Store number *</label><input class="input num" id="fStore" maxlength="30" inputmode="numeric" autocomplete="off"><div class="hint" id="hStore">Must be unique</div></div>
-        <div class="field"><label for="fAgent">Agent number *</label><input class="input num" id="fAgent" maxlength="30" inputmode="numeric" autocomplete="off"><div class="hint" id="hAgent">Must be unique</div></div>
-      </div></section>
-    ${agentFieldsHtml({ status: 'Active' })}
-    <section class="card form-section"><h2>Documents <span class="muted" style="font-weight:400">(optional)</span></h2>
-      <div class="field" style="max-width:320px"><label for="fCat">Save files in</label><select class="input" id="fCat">${cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
-      <div class="drop" id="fDrop" tabindex="0" role="button" aria-label="Choose files">${I.up}<div class="t">Drop files here or click to choose</div><div class="muted" style="font-size:12px">PDF, JPG, PNG, Word, Excel · max 5 MB each</div></div>
-      <input type="file" id="fFiles" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"><div id="fList" style="display:flex;flex-direction:column;gap:6px"></div></section>
+        <div class="field"><label for="fStore">Store number *</label><input class="input num" id="fStore" maxlength="30" inputmode="numeric" autocomplete="off" autofocus><div class="hint" id="hStore">Must be unique · locked once saved</div></div>
+        <div class="field"><label for="fAgent">Agent number *</label><input class="input num" id="fAgent" maxlength="30" inputmode="numeric" autocomplete="off"><div class="hint" id="hAgent">Must be unique · locked once saved</div></div>
+      </div>
+      <div class="field"><label for="fName">Shop name <span class="muted" style="font-weight:400">(optional)</span></label><input class="input" id="fName" maxlength="200" placeholder="Leave empty and the sub-agent adds it"></div>
+    </section>
+    <details class="more card" id="more"><summary>Add more details yourself <span class="muted">contact, location, documents</span></summary>
+      <div class="more-body">
+        ${agentFieldsHtml({ status: 'Active' }, { withName: false })}
+        <section class="card form-section"><h2>Documents</h2>
+          <div class="field" style="max-width:320px"><label for="fCat">Save files in</label><select class="input" id="fCat">${cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
+          <div class="drop" id="fDrop" tabindex="0" role="button" aria-label="Choose files">${I.up}<div class="t">Drop files here or click to choose</div><div class="muted" style="font-size:12px">PDF, JPG, PNG, Word, Excel · max 5 MB each</div></div>
+          <input type="file" id="fFiles" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"><div id="fList" style="display:flex;flex-direction:column;gap:6px"></div></section>
+      </div>
+    </details>
     <div id="formErr"></div>
-    <div class="row" style="justify-content:flex-end"><a class="btn" href="#/agents">Cancel</a><button class="btn primary" id="saveBtn">Save sub-agent</button></div>
+    <div class="row" style="justify-content:flex-end"><a class="btn" href="#/agents">Cancel</a><button class="btn" id="saveBtn">Save</button><button class="btn primary" id="saveLinkBtn">Save and send link</button></div>
   </div>`;
   const picker = mountLocationPicker(view);
   state.cleanup.push(() => picker.destroy());
+  $('#more').addEventListener('toggle', () => window.dispatchEvent(new Event('resize')));
 
   // live uniqueness check
   const check = debounce(async () => {
@@ -1145,13 +1162,14 @@ async function viewAgentForm(view) {
   $('#fDrop').ondrop = e => { e.preventDefault(); $('#fDrop').classList.remove('over'); addFiles(e.dataTransfer.files); };
   $('#fList').onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { files.splice(Number(b.dataset.rm), 1); paintFiles(); } };
 
-  $('#saveBtn').onclick = async () => {
+  const save = async withLink => {
+    const btn = withLink ? $('#saveLinkBtn') : $('#saveBtn'); const label = btn.textContent;
     const data = { store_number: $('#fStore').value.trim(), agent_number: $('#fAgent').value.trim(), ...readAgentFields(view, picker) };
     if (!data.store_number) { $('#fStore').classList.add('bad'); $('#fStore').focus(); return toast('Store number is required.', true); }
     if (!data.agent_number) { $('#fAgent').classList.add('bad'); $('#fAgent').focus(); return toast('Agent number is required.', true); }
     if (!validateAgent(view, data)) return;
     if (files.some(checkLocalFile)) return toast('Remove the files marked in red first.', true);
-    $('#saveBtn').disabled = true; $('#saveBtn').textContent = 'Saving…';
+    btn.disabled = true; btn.textContent = 'Saving…';
     try {
       const created = await api('/api/agents', { method: 'POST', json: data });
       let failed = 0;
@@ -1160,15 +1178,18 @@ async function viewAgentForm(view) {
         try { await sendDocument({ agentId: created.id, file: f, categoryId: catId }); } catch { failed++; }
       }
       invalidate();
-      toast(failed ? `Saved. ${failed} file(s) could not be uploaded.` : `${created.name} added`, !!failed);
+      toast(failed ? `Saved. ${failed} file(s) could not be uploaded.` : `Store ${created.store_number} added`, !!failed);
+      if (withLink) state.pendingLink = created.id;
       go(`#/agents/${created.id}`);
     } catch (e) {
-      $('#saveBtn').disabled = false; $('#saveBtn').textContent = 'Save sub-agent';
+      btn.disabled = false; btn.textContent = label;
       const map = { store_number: 'fStore', agent_number: 'fAgent', name: 'fName', email: 'fEmail', coords: 'locCoords' };
       if (e.field && map[e.field]) { $(`#${map[e.field]}`).classList.add('bad'); $(`#${map[e.field]}`).focus(); }
       $('#formErr').innerHTML = `<div class="error-box">${esc(e.message)}</div>`;
     }
   };
+  $('#saveBtn').onclick = () => save(false);
+  $('#saveLinkBtn').onclick = () => save(true);
 }
 
 function editAgentModal(a) {
@@ -1185,6 +1206,55 @@ function editAgentModal(a) {
     $('#editSave', m).disabled = true;
     try { await api(`/api/agents/${a.id}`, { method: 'PATCH', json: data }); invalidate(); closeModal(); toast('Changes saved'); route(); }
     catch (e) { $('#editErr', m).innerHTML = `<div class="error-box">${esc(e.message)}</div>`; $('#editSave', m).disabled = false; }
+  };
+}
+
+function deleteAgentModal(a) {
+  const n = a.documents?.length || 0;
+  const m = openModal(`Delete ${a.name}?`, `
+    <p style="margin:0">This removes the sub-agent${n ? ` and their ${n} document${n === 1 ? '' : 's'} (all versions)` : ''} for good. Store ${esc(a.store_number)} and agent ${esc(a.agent_number)} become free to use again.</p>
+    <div class="field"><label for="delConfirm">Type the store number <b class="num">${esc(a.store_number)}</b> to confirm</label><input class="input num" id="delConfirm" autocomplete="off"></div>`,
+  `<button class="btn" data-close>Cancel</button><button class="btn danger" id="delGo" disabled>Delete</button>`);
+  const inp = $('#delConfirm', m), go_ = $('#delGo', m);
+  inp.focus();
+  inp.oninput = () => { go_.disabled = inp.value.trim() !== a.store_number; };
+  go_.onclick = async () => {
+    go_.disabled = true; go_.textContent = 'Deleting…';
+    try { await api(`/api/agents/${a.id}`, { method: 'DELETE' }); invalidate(); closeModal(); toast(`${a.name} deleted`); go('#/agents?view=list'); refreshNavCount(); }
+    catch (e) { toast(e.message, true); go_.disabled = false; go_.textContent = 'Delete'; }
+  };
+}
+function refreshNavCount() { getAgents().then(x => { const c = $('#navCount'); if (c) c.textContent = x.length; }).catch(() => {}); }
+
+// ---------- Settings ----------
+async function viewSettings(view) {
+  const s = await api('/api/stats');
+  const st = s.storage;
+  view.innerHTML = `
+  <div class="settings">
+    <div class="page-head" style="margin:0"><div><h1>Settings</h1></div></div>
+    <section class="card set-card">
+      <div class="set-row"><div><div class="t">Signed in as</div><div class="s">${esc(state.me.name || '')} · ${esc(state.me.email)}</div></div></div>
+      <div class="set-row"><div><div class="t">Sub-agents</div><div class="s">${s.total} saved</div></div><a class="link-btn" href="#/agents?view=list">Open</a></div>
+      <div class="set-row"><div><div class="t">Documents</div><div class="s">${s.documents} · ${fmtBytes(st.bytes)} of ${fmtBytes(st.limit)}</div></div><a class="link-btn" href="#/documents">Open</a></div>
+      <div class="set-row"><div><div class="t">Database</div><div class="s">${fmtBytes(st.dbBytes)} of ${fmtBytes(st.dbLimit)}</div></div></div>
+    </section>
+    <section class="card set-card danger-zone">
+      <div class="set-row"><div><div class="t">Clear all data</div><div class="s">Deletes every sub-agent, document, file, link and extra folder. Your sign-in stays. This cannot be undone.</div></div><button class="btn danger" id="clearBtn">Clear all data</button></div>
+    </section>
+  </div>`;
+  $('#clearBtn').onclick = () => {
+    const m = openModal('Clear all data?', `
+      <p style="margin:0">This deletes <b>${s.total} sub-agents</b> and <b>${s.documents} documents</b> with all their files. Your admin account stays.</p>
+      <div class="field"><label for="clrConfirm">Type <b>DELETE</b> to confirm</label><input class="input" id="clrConfirm" autocomplete="off"></div>`,
+    `<button class="btn" data-close>Cancel</button><button class="btn danger" id="clrGo" disabled>Clear all data</button>`);
+    const inp = $('#clrConfirm', m), b = $('#clrGo', m);
+    inp.focus(); inp.oninput = () => { b.disabled = inp.value.trim() !== 'DELETE'; };
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Clearing…';
+      try { await api('/api/admin/clear', { method: 'POST', json: { confirm: 'DELETE' } }); invalidate(); closeModal(); toast('All data cleared'); refreshNavCount(); refreshAlerts(); route(); }
+      catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Clear all data'; }
+    };
   };
 }
 

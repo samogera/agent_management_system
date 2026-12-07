@@ -143,12 +143,12 @@ test('private self-update link: open, upload, submit once', async () => {
   assert.equal(up.status, 201);
   assert.equal((await call('POST', '/api/link/documents', { headers: H, form: fileForm('x.pdf', PDF, { new_category: 'Sneaky' }) })).status, 400);
   assert.equal((await call('POST', '/api/link/submit', { headers: H, json: { phone: '0711000000' } })).status, 400); // no location
-  const sub = await call('POST', '/api/link/submit', { headers: H, json: { phone: '0711 000 000', owner: 'Peter O', lat: -1.39, lng: 36.76, area: 'Rongai', store_number: 'HACK', name: 'Hacked' } });
+  const sub = await call('POST', '/api/link/submit', { headers: H, json: { phone: '0711 000 000', owner: 'Peter O', lat: -1.39, lng: 36.76, area: 'Rongai', store_number: 'HACK', agent_number: 'HACK', name: 'Rongai Pay Point' } });
   assert.equal(sub.status, 200);
   assert.equal((await call('GET', '/api/link', { headers: H })).status, 410); // used once
   cookie = saved;
   const a = await call('GET', `/api/agents/${agentId}`);
-  assert.equal(a.body.phone, '0711 000 000'); assert.equal(a.body.store_number, '104221'); assert.notEqual(a.body.name, 'Hacked');
+  assert.equal(a.body.phone, '0711 000 000'); assert.equal(a.body.store_number, '104221'); assert.notEqual(a.body.agent_number, 'HACK'); assert.equal(a.body.name, 'Rongai Pay Point');
   assert.equal(a.body.link.state, 'submitted'); assert.ok(a.body.self_updated_at);
   assert.ok(a.body.documents.some(d => d.title === 'ID copy'));
   // a new link cancels the previous open one
@@ -174,9 +174,9 @@ test('alerts show link submissions until marked seen; stats report storage', asy
 });
 
 test('imports sub-agents from CSV and reports bad rows', async () => {
-  const csv = 'Store No,Agent No,Name,Phone,Latitude,Longitude\n200001,400001,"Nyali Pay Point, Mombasa",0722000000,-4.04,39.67\n104221,400002,Duplicate store,,,\n200003,400003,,,,\n';
+  const csv = 'Store No,Agent No,Name,Phone,Latitude,Longitude\n200001,400001,"Nyali Pay Point, Mombasa",0722000000,-4.04,39.67\n104221,400002,Duplicate store,,,\n200003,400003,,,,\n200004,,No agent number,,,\n';
   const r = await call('POST', '/api/import', { form: fileForm('agents.csv', Buffer.from(csv)) });
-  assert.equal(r.status, 200); assert.equal(r.body.created, 1); assert.equal(r.body.errors.length, 2);
+  assert.equal(r.status, 200); assert.equal(r.body.created, 2); assert.equal(r.body.errors.length, 2);
   assert.deepEqual(parseCsv('a,"b ""c""",d\n1,2,3'), [['a', 'b "c"', 'd'], ['1', '2', '3']]);
 });
 
@@ -189,4 +189,40 @@ test('blocks cross-site writes and path tricks', async () => {
 test('sign out ends the session', async () => {
   await call('POST', '/api/logout');
   assert.equal((await call('GET', '/api/me')).status, 401);
+});
+
+test('quick create with numbers only, link fills the name, delete removes files', async () => {
+  await call('POST', '/api/login', { json: { email: 'admin@example.com', password: 'correct-horse-1' } });
+  const c = await call('POST', '/api/agents', { json: { store_number: '990001', agent_number: '880001' } });
+  assert.equal(c.status, 201); assert.equal(c.body.name, 'Store 990001');
+  const id = c.body.id;
+  const up = await call('POST', `/api/agents/${id}/documents`, { form: fileForm('a.pdf', PDF, { category_id: '1' }) });
+  assert.equal(up.status, 201);
+  const token = (await call('POST', `/api/agents/${id}/links`)).body.token;
+  const empty = await call('POST', '/api/link/submit', { headers: { 'x-link-token': token }, json: { name: '', phone: '0700000000', lat: -1.3, lng: 36.8 } });
+  assert.equal(empty.status, 400);
+  const ok = await call('POST', '/api/link/submit', { headers: { 'x-link-token': token }, json: { name: 'Rongai Corner Shop', phone: '0700000000', lat: -1.3, lng: 36.8 } });
+  assert.equal(ok.status, 200);
+  assert.equal((await call('GET', `/api/agents/${id}`)).body.name, 'Rongai Corner Shop');
+  const files = fs.readdirSync(path.join(process.env.DATA_DIR, 'uploads')).length;
+  const del = await call('DELETE', `/api/agents/${id}`);
+  assert.equal(del.status, 200); assert.equal(del.body.files, 1);
+  assert.equal(fs.readdirSync(path.join(process.env.DATA_DIR, 'uploads')).length, files - 1);
+  assert.equal((await call('GET', `/api/agents/${id}`)).status, 404);
+  assert.equal((await call('DELETE', `/api/agents/${id}`)).status, 404);
+  // numbers are free again
+  assert.equal((await call('POST', '/api/agents', { json: { store_number: '990001', agent_number: '880001' } })).status, 201);
+});
+
+test('clear all data needs DELETE and keeps the admin account', async () => {
+  assert.equal((await call('POST', '/api/admin/clear', { json: { confirm: 'yes' } })).status, 400);
+  const r = await call('POST', '/api/admin/clear', { json: { confirm: 'DELETE' } });
+  assert.equal(r.status, 200);
+  assert.deepEqual((await call('GET', '/api/agents')).body, []);
+  assert.equal((await call('GET', '/api/documents')).body.length ?? (await call('GET', '/api/documents')).body.items.length, 0);
+  assert.equal(fs.readdirSync(path.join(process.env.DATA_DIR, 'uploads')).length, 0);
+  const cats = (await call('GET', '/api/categories')).body;
+  assert.deepEqual(cats.map(c => c.name), ['Agreements']);
+  assert.equal((await call('GET', '/api/me')).status, 200);
+  assert.equal((await call('GET', '/api/alerts')).body.unread, 0);
 });
