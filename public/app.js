@@ -307,101 +307,68 @@ async function viewHome(view) {
   const st = s.storage; const left = Math.max(0, 100 - st.pct);
   const t = s.todo;
   const unread = al.items.filter(i => i.unread);
-  const weekAgo = Date.now() - 7 * 864e5;
-  const newThisWeek = s.recentAgents.filter(a => parseDate(a.created_at) > weekAgo).length;
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-  // One-paragraph summary, written from the data
+  // One line, written from the data
   const parts = [];
-  if (unread.length) parts.push(`${plural(unread.length, 'sub-agent')} sent new details`);
-  if (t.openLinks.length) parts.push(`${plural(t.openLinks.length, 'private link')} still waiting`);
-  if (t.noLocationCount) parts.push(`${plural(t.noLocationCount, 'sub-agent')} without a map pin`);
+  if (unread.length) parts.push(`${plural(unread.length, 'new submission')} to review`);
+  if (t.noLocationCount) parts.push(`${t.noLocationCount} without a map pin`);
   if (t.noAgreementCount) parts.push(`${t.noAgreementCount} missing an agreement`);
-  const summary = parts.length
-    ? `${parts.length} thing${parts.length === 1 ? '' : 's'} need${parts.length === 1 ? 's' : ''} you today: ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`
-    : 'Everything is up to date. No new submissions, every sub-agent is on the map and has an agreement.';
+  const summary = parts.length ? parts.join(' · ') : 'Everything is up to date.';
 
-  const tasks = [
-    ...t.noLocation.map(a => ({ title: `Get the exact location of ${a.name}`, sub: `Store ${a.store_number} · no map pin yet`, tag: ['Location', 'amber'], href: `#/agents/${a.id}`, btn: 'Send link' })),
-    ...t.noAgreement.map(a => ({ title: `Upload the agreement for ${a.name}`, sub: `Store ${a.store_number}${a.area ? ' · ' + a.area : ''}`, tag: ['Document', 'violet'], href: `#/agents/${a.id}`, btn: 'Open' })),
-    ...t.openLinks.slice(0, 3).map(l => ({ title: `Waiting for ${l.name}`, sub: `Link sent ${fmtDate(l.created_at)} · open until ${new Date(Number(l.expires_at)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`, tag: ['Waiting', 'blue'], href: `#/agents/${l.id}`, btn: 'View' })),
-  ].slice(0, 6);
-  const totalTasks = t.noLocationCount + t.noAgreementCount + t.openLinks.length;
-
-  const storageLine = (label, used, limit, pct, color) => `
-    <div class="meter"><div class="meter-top"><span>${label}</span><span class="num"><b>${fmtBytes(used)}</b> of ${fmtBytes(limit)}</span></div>
-    <div class="meter-bar"><span style="width:${Math.max(1, pct).toFixed(1)}%;background:${pct >= 90 ? '#e5484d' : pct >= 75 ? '#f5a524' : color}"></span></div></div>`;
+  const items = [
+    ...unread.map(i => ({ dot: 'blue', title: `${i.agent_name} sent new details`, sub: `Store ${i.store_number} · ${fmtDate(i.at)}${i.docs ? ' · ' + plural(i.docs, 'document') : ''}`, href: `#/agents/${i.agent_id}`, btn: 'Review' })),
+    ...t.noLocation.map(a => ({ dot: 'amber', title: `Add the location of ${a.name}`, sub: `Store ${a.store_number} · no map pin yet`, href: `#/agents/${a.id}`, btn: 'Send link' })),
+    ...t.noAgreement.map(a => ({ dot: 'violet', title: `Upload the agreement for ${a.name}`, sub: `Store ${a.store_number}${a.area ? ' · ' + a.area : ''}`, href: `#/agents/${a.id}`, btn: 'Open' })),
+    ...t.openLinks.slice(0, 3).map(l => ({ dot: 'grey', title: `Waiting for ${l.name}`, sub: `Link sent ${fmtDate(l.created_at)}`, href: `#/agents/${l.id}`, btn: 'View' })),
+  ];
+  const totalItems = unread.length + t.noLocationCount + t.noAgreementCount + t.openLinks.length;
+  const pc = n => s.total ? Math.round(n / s.total * 100) : 0;
+  const bar = (label, value, pct, color, note) => `
+    <div class="bar-item"><div class="bar-top"><span>${label}</span><span class="num">${value}</span></div>
+    <div class="meter-bar"><span style="width:${Math.max(1, pct).toFixed(1)}%;background:${color}"></span></div>${note ? `<div class="bar-note">${note}</div>` : ''}</div>`;
+  const warnColor = (pct, c) => pct >= 90 ? '#e5484d' : pct >= 75 ? '#f5a524' : c;
 
   view.innerHTML = `
   <div class="dash">
-    <div class="dash-hello"><div class="date">${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-      <h1>${greet}${first ? ', ' + esc(first) : ''}</h1></div>
-
-    <div class="dash-row r1">
-      <section class="card brief">
-        <div class="brief-head"><span class="brief-dot">${I.home}</span><div><div class="brief-name">Today</div><div class="muted" style="font-size:12px">Summary · ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</div></div>
-          <a class="pill-btn" href="#/agents/new">${I.plus}Add sub-agent</a></div>
-        <p class="brief-text">${esc(summary)}</p>
-        <div class="brief-chips">
-          <a class="chip-btn" href="#/agents">${I.map}Open map</a>
-          <a class="chip-btn" href="#/agents?view=list">${I.list}All sub-agents</a>
-          <a class="chip-btn" href="#/documents">${I.folder}Documents</a>
-        </div>
-        <div class="cover">
-          ${[['On the map', s.total - t.noLocationCount, '#0a84ff'], ['Agreement on file', s.total - t.noAgreementCount, '#8b5cf6'], ['Active', active, '#34c759']].map(([l, n, c]) => {
-            const pc = s.total ? Math.round(n / s.total * 100) : 0;
-            return `<div class="cover-item"><div class="cover-top"><span>${l}</span><b>${pc}%</b></div><div class="meter-bar"><span style="width:${Math.max(1, pc)}%;background:${c}"></span></div><div class="s">${n} of ${s.total}</div></div>`; }).join('')}
-        </div>
-      </section>
-      <section class="card attention">
-        <div class="att-head"><h2>New submissions <span class="count-badge">${unread.length}</span></h2>${unread.length ? '<button class="link-btn" id="markRead">Mark all seen</button>' : ''}</div>
-        ${unread.length ? unread.slice(0, 2).map(i => `
-          <div class="att-item">
-            <div class="row" style="gap:10px;flex-wrap:nowrap"><span class="att-ic">${I.folder}</span><div style="min-width:0"><div class="t">${esc(i.agent_name)}</div><div class="s">Store ${esc(i.store_number)} · sent ${esc(fmtDate(i.at))}</div></div></div>
-            <div class="att-note">Updated contact details and location${i.docs ? ` · ${plural(i.docs, 'document')}` : ''}</div>
-            <div class="row"><a class="btn primary small" style="flex:1" href="#/agents/${i.agent_id}">Review</a></div>
-          </div>`).join('') + (unread.length > 2 ? `<div class="muted" style="font-size:12px;padding-top:8px">+${unread.length - 2} more in the bell above</div>` : '')
-        : `<div class="att-empty"><span class="att-ic big">${I.folder}</span><div class="t">You're all caught up</div><div class="s">When a sub-agent submits their private link, it shows up here.</div></div>`}
-      </section>
-    </div>
+    <header class="dash-hello">
+      <div class="date">${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+      <h1>${greet}${first ? ', ' + esc(first) : ''}</h1>
+      <p class="dash-sub">${esc(summary)}</p>
+    </header>
 
     <div class="dash-row r2">
       <a class="tile green" href="#/agents?view=list">
-        <div class="tile-top"><span class="tile-tag">Sub-agents</span><span class="tile-go">↗</span></div>
+        <span class="tile-tag">Sub-agents</span>
         <div class="big-num">${s.total}</div>
-        <div class="tile-foot"><span class="tile-pill">${active} active</span><span>${newThisWeek ? `+${newThisWeek} this week` : `${s.areas} areas`}</span></div>
-        <div class="ticks"></div>
+        <div class="tile-foot">${active} active · ${s.areas} areas</div>
       </a>
       <a class="tile ${st.level === 'ok' ? 'orange' : 'red'}" href="#/documents">
-        <div class="tile-top"><span class="tile-tag">Storage left</span><span class="tile-go">↗</span></div>
+        <span class="tile-tag">Storage left</span>
         <div class="big-num">${Math.floor(left)}<small>%</small></div>
-        <div class="tile-foot"><span class="tile-pill">${st.level === 'ok' ? 'Healthy' : st.level === 'warning' ? 'Running low' : 'Almost full'}</span><span>${fmtBytes(Math.max(0, st.limit - st.bytes))} free</span></div>
-        <div class="ticks"></div>
+        <div class="tile-foot">${fmtBytes(Math.max(0, st.limit - st.bytes))} free</div>
       </a>
-      <section class="card storage">
-        <div class="att-head"><h2>Documents &amp; storage</h2><a class="link-btn" href="#/documents">Open</a></div>
-        ${storageLine('Documents', st.bytes, st.limit, st.pct, '#4b8df8')}
-        ${storageLine('Database', st.dbBytes, st.dbLimit, st.dbPct, '#9b87f5')}
-        <div class="storage-foot">
-          <div><div class="num big2">${s.documents}</div><div class="muted">documents</div></div>
-          <div><div class="num big2">${s.areas}</div><div class="muted">areas</div></div>
-          <div><div class="num big2">${s.withoutLocation}</div><div class="muted">without pin</div></div>
-        </div>
-        ${st.level !== 'ok' ? `<div class="warn-box">${st.level === 'critical' ? 'Storage is almost full.' : 'Storage is filling up.'} The free plan stops uploads for 30 days if the limit is passed. Delete old versions or upgrade the plan.</div>` : ''}
+      <section class="card">
+        <div class="card-head"><h2>Coverage</h2><a class="link-btn" href="#/agents">Open map</a></div>
+        ${bar('On the map', `${pc(s.total - t.noLocationCount)}%`, pc(s.total - t.noLocationCount), '#0a84ff')}
+        ${bar('Agreement on file', `${pc(s.total - t.noAgreementCount)}%`, pc(s.total - t.noAgreementCount), '#8b5cf6')}
+        ${bar('Active', `${pc(active)}%`, pc(active), '#30c060')}
       </section>
     </div>
 
     <div class="dash-row r3">
-      <section class="card todo">
-        <div class="att-head"><div><h2>To do</h2><div class="muted" style="font-size:12px">${totalTasks ? `${totalTasks} open · picked from your sub-agents` : 'Nothing to do'}</div></div><a class="chip-btn" href="#/agents?view=list">See all</a></div>
-        ${tasks.length ? tasks.map(x => `<div class="todo-row"><span class="todo-box" aria-hidden="true"></span><a class="grow" href="${x.href}"><div class="t">${esc(x.title)}</div><div class="s">${esc(x.sub)}</div></a><span class="tag ${x.tag[1]}">${x.tag[0]}</span><a class="btn small ${x.btn === 'Send link' ? 'primary' : ''}" href="${x.href}">${x.btn}</a></div>`).join('')
-        : '<div class="att-empty"><div class="t">All done</div><div class="s">Every sub-agent has a map pin and an agreement.</div></div>'}
+      <section class="card">
+        <div class="card-head"><h2>Needs you${totalItems ? ` <span class="count-badge">${totalItems}</span>` : ''}</h2>${unread.length ? '<button class="link-btn" id="markRead">Mark submissions seen</button>' : ''}</div>
+        ${items.length ? items.slice(0, 6).map(x => `
+          <a class="need" href="${x.href}"><span class="need-dot ${x.dot}"></span><span class="grow"><span class="t">${esc(x.title)}</span><span class="s">${esc(x.sub)}</span></span><span class="need-go">${x.btn} ›</span></a>`).join('')
+          + (totalItems > Math.min(6, items.length) ? `<a class="need-more" href="#/agents?view=list">${totalItems - Math.min(6, items.length)} more</a>` : '')
+        : '<div class="empty-note">You\'re all caught up.</div>'}
       </section>
-      <section class="card recent">
-        <div class="att-head"><div><h2>Recently added</h2><div class="muted" style="font-size:12px">${s.total} sub-agents in total</div></div><a class="chip-btn" href="#/agents/new">Add</a></div>
-        <div class="mini-cards">
-          ${s.recentAgents.slice(0, 3).map(a => `<a class="mini" href="#/agents/${a.id}"><span class="pill ${esc(a.status)}">${esc(a.status)}</span><div class="t">${esc(a.name)}</div><div class="s">${esc(a.area || 'No area')} · ${esc(fmtDate(a.created_at))}</div></a>`).join('') || '<div class="muted">No sub-agents yet.</div>'}
-        </div>
+      <section class="card">
+        <div class="card-head"><h2>Storage</h2><a class="link-btn" href="#/documents">Documents</a></div>
+        ${bar('Documents', `${fmtBytes(st.bytes)} <span class="muted">of ${fmtBytes(st.limit)}</span>`, st.pct, warnColor(st.pct, '#0a84ff'), plural(s.documents, 'file'))}
+        ${bar('Database', `${fmtBytes(st.dbBytes)} <span class="muted">of ${fmtBytes(st.dbLimit)}</span>`, st.dbPct, warnColor(st.dbPct, '#8b5cf6'))}
+        ${st.level !== 'ok' ? `<div class="warn-box">${st.level === 'critical' ? 'Storage is almost full.' : 'Storage is filling up.'} Uploads stop for 30 days if the free limit is passed. Delete old versions or upgrade the plan.</div>` : ''}
       </section>
     </div>
   </div>`;
